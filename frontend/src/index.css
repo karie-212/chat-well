@@ -16,10 +16,14 @@
   --color-action-primary: #2563eb;
   --color-action-primary-hover: #1d4ed8;
   --color-action-primary-active: #1e40af;
+  --color-action-secondary-bg: rgba(17, 24, 39, 0.06);
+  --color-action-secondary-bg-hover: rgba(17, 24, 39, 0.11);
+  --color-action-secondary-bg-active: rgba(17, 24, 39, 0.16);
   --color-action-submit-fg: #15803d;
   --color-action-submit-bg: rgba(21, 128, 61, 0.12);
   --color-action-submit-bg-hover: rgba(21, 128, 61, 0.2);
   --color-action-submit-bg-active: rgba(21, 128, 61, 0.28);
+  --color-action-danger-soft-bg: rgba(185, 28, 28, 0.1);
   --color-danger: #b91c1c;
   --color-danger-hover: #991b1b;
   --color-danger-soft-bg: #fef2f2;
@@ -64,10 +68,14 @@
   --color-action-primary: #3b82f6;
   --color-action-primary-hover: #60a5fa;
   --color-action-primary-active: #2563eb;
+  --color-action-secondary-bg: rgba(255, 255, 255, 0.08);
+  --color-action-secondary-bg-hover: rgba(255, 255, 255, 0.13);
+  --color-action-secondary-bg-active: rgba(255, 255, 255, 0.18);
   --color-action-submit-fg: #2dd4bf;
   --color-action-submit-bg: rgba(0, 184, 163, 0.16);
   --color-action-submit-bg-hover: rgba(0, 184, 163, 0.24);
   --color-action-submit-bg-active: rgba(0, 184, 163, 0.32);
+  --color-action-danger-soft-bg: rgba(255, 55, 95, 0.14);
   --color-danger: #ff375f;
   --color-danger-hover: #e02b51;
   --color-danger-soft-bg: rgba(255, 55, 95, 0.12);
@@ -155,7 +163,7 @@
     gap: 8px;
     height: 40px;
     padding: 0 14px;
-    border: 1px solid transparent;
+    border: none;
     border-radius: var(--radius-md);
     font-size: 14px;
     font-weight: 600;
@@ -163,7 +171,7 @@
     white-space: nowrap;
     user-select: none;
     cursor: pointer;
-    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    transition: background-color 120ms ease, color 120ms ease;
   }
 
   .cw-btn--sm {
@@ -185,49 +193,41 @@
 
   .cw-btn-primary {
     background-color: var(--color-action-primary);
-    border-color: var(--color-action-primary);
     color: var(--color-text-on-action);
   }
 
   .cw-btn-primary:hover:not(:disabled),
   .cw-btn-primary:focus-visible:not(:disabled) {
     background-color: var(--color-action-primary-hover);
-    border-color: var(--color-action-primary-hover);
   }
 
   .cw-btn-primary:active:not(:disabled) {
     background-color: var(--color-action-primary-active);
-    border-color: var(--color-action-primary-active);
   }
 
   .cw-btn-primary:disabled {
     background-color: var(--color-neutral-200);
-    border-color: var(--color-neutral-200);
     color: var(--color-text-muted);
     opacity: 1;
   }
 
   .cw-btn-secondary {
-    background-color: var(--color-bg-surface);
-    border-color: var(--color-border-input);
+    background-color: var(--color-action-secondary-bg);
     color: var(--color-text-primary);
   }
 
   .cw-btn-secondary:hover:not(:disabled),
   .cw-btn-secondary:focus-visible:not(:disabled),
   .cw-btn-secondary[aria-expanded="true"]:not(:disabled) {
-    background-color: var(--color-neutral-100);
-    border-color: var(--color-border-focus);
+    background-color: var(--color-action-secondary-bg-hover);
   }
 
   .cw-btn-secondary:active:not(:disabled) {
-    background-color: var(--color-neutral-200);
-    border-color: var(--color-border-focus);
+    background-color: var(--color-action-secondary-bg-active);
   }
 
   .cw-btn-ghost {
     background-color: transparent;
-    border-color: transparent;
     color: var(--color-text-secondary);
   }
 
@@ -238,13 +238,11 @@
 
   .cw-btn-ghost[aria-expanded="true"]:not(:disabled) {
     background-color: var(--color-neutral-100);
-    border-color: var(--color-border-default);
     color: var(--color-text-primary);
   }
 
   .cw-btn-ghost:focus-visible:not(:disabled) {
     background-color: var(--color-neutral-100);
-    border-color: var(--color-border-focus);
     color: var(--color-text-primary);
   }
 
@@ -255,7 +253,6 @@
 
   .cw-btn-submit {
     background-color: var(--color-action-submit-bg);
-    border-color: transparent;
     color: var(--color-action-submit-fg);
   }
 
@@ -269,21 +266,18 @@
   }
 
   .cw-btn-danger-soft {
-    background-color: var(--color-danger-soft-bg);
-    border-color: var(--color-danger-soft-border);
+    background-color: var(--color-action-danger-soft-bg);
     color: var(--color-danger-soft-fg);
   }
 
   .cw-btn-danger-soft:hover:not(:disabled),
   .cw-btn-danger-soft:focus-visible:not(:disabled) {
     background-color: var(--color-danger);
-    border-color: var(--color-danger);
     color: var(--color-text-on-action);
   }
 
   .cw-btn-danger-soft:active:not(:disabled) {
     background-color: var(--color-danger-hover);
-    border-color: var(--color-danger-hover);
     color: var(--color-text-on-action);
   }
 
@@ -342,14 +336,14 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    border: 1px solid transparent;
+    border: none;
     border-radius: var(--radius-sm);
     background-color: transparent;
     color: var(--color-text-secondary);
     text-align: left;
     user-select: none;
     cursor: pointer;
-    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    transition: background-color 120ms ease, color 120ms ease;
   }
 
   .cw-menu-item:hover:not(:disabled) {
@@ -365,7 +359,6 @@
 
   .cw-menu-item:focus-visible:not(:disabled) {
     background-color: var(--color-neutral-100);
-    border-color: var(--color-border-focus);
     color: var(--color-text-primary);
   }
 

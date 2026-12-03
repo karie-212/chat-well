@@ -5,18 +5,24 @@ import {
   ArrowDown,
   ArrowUp,
   AtSign,
+  Bookmark,
   Check,
   Clock,
   Copy,
+  CornerDownRight,
   Hash,
   Loader2,
   Lock,
   Mail,
+  MessageSquareText,
   Pencil,
+  Pin,
+  PinOff,
   RefreshCw,
   RotateCcw,
   SendHorizontal,
   Smile,
+  SmilePlus,
   Timer,
   Trash2,
 } from "lucide-react";
@@ -42,10 +48,16 @@ import { clearChannelDraft, getChannelDraft, saveChannelDraft } from "./draftSto
 import { EmojiPickerPopover } from "./EmojiPickerPopover";
 import { LinkPreviewCard } from "./LinkPreviewCard";
 import {
+  addBookmark,
+  addReaction,
   deleteMessage,
   editMessage,
   fetchMessages,
+  pinMessage,
+  removeBookmark,
+  removeReaction,
   sendMessage,
+  unpinMessage,
   type ChatMessage,
   type MessagePage,
 } from "./messageApi";
@@ -60,6 +72,7 @@ interface ChatPaneProps {
   members: MemberSummary[];
   channels: ChannelSummary[];
   presences: Map<string, UserPresence>;
+  onOpenThread: (messageId: string) => void;
 }
 
 interface OptimisticMessage {
@@ -135,10 +148,20 @@ function shouldGroupWithPrevious(prev: ChatMessage | undefined, curr: ChatMessag
   return diffMs >= 0 && diffMs < 5 * 60 * 1000;
 }
 
-function mergeBySeq(existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+function mergeBySeq(
+  existing: ChatMessage[],
+  incoming: ChatMessage[],
+  preserveBookmarked = false,
+): ChatMessage[] {
   const map = new Map<number, ChatMessage>();
   for (const m of existing) map.set(m.seq, m);
-  for (const m of incoming) map.set(m.seq, m);
+  for (const m of incoming) {
+    const prev = map.get(m.seq);
+    map.set(
+      m.seq,
+      preserveBookmarked && prev ? { ...m, bookmarked: prev.bookmarked } : m,
+    );
+  }
   return Array.from(map.values()).sort((a, b) => a.seq - b.seq);
 }
 
@@ -166,6 +189,7 @@ export function ChatPane({
   members,
   channels,
   presences,
+  onOpenThread,
 }: ChatPaneProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -181,6 +205,8 @@ export function ChatPane({
   const [editEmojiPlacement, setEditEmojiPlacement] = useState<"top" | "bottom">("top");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
+  const [reactionPickerPlacement, setReactionPickerPlacement] = useState<"top" | "bottom">("bottom");
   const [autocomplete, setAutocomplete] = useState<AutocompleteTrigger | null>(null);
   const [autocompleteIdx, setAutocompleteIdx] = useState(0);
   const [isNearBottom, setIsNearBottom] = useState(true);
@@ -262,9 +288,9 @@ export function ChatPane({
       : 0;
 
   const upsertInCache = useCallback(
-    (incoming: ChatMessage[], nextHasMore?: boolean) => {
+    (incoming: ChatMessage[], nextHasMore?: boolean, preserveBookmarked = false) => {
       queryClient.setQueryData<MessagePage>(["messages", channel.id], (prev) => {
-        const merged = mergeBySeq(prev?.items ?? [], incoming);
+        const merged = mergeBySeq(prev?.items ?? [], incoming, preserveBookmarked);
         return {
           items: merged,
           hasMore: nextHasMore ?? prev?.hasMore ?? false,
@@ -297,14 +323,52 @@ export function ChatPane({
         void catchUpAfterSeq(currentLast);
       }
 
-      upsertInCache([event.message]);
+      queryClient.setQueryData<MessagePage>(["messages", channel.id], (prev) => {
+        const existingItems = prev?.items ?? [];
+        const prevEntry = existingItems.find((item) => item.id === event.message.id);
+        let merged = mergeBySeq(existingItems, [event.message], true);
+
+        if (event.kind === "CREATED" && event.message.parentId && !prevEntry) {
+          merged = merged.map((item) =>
+            item.id === event.message.parentId
+              ? {
+                  ...item,
+                  replyCount: (item.replyCount ?? 0) + 1,
+                  lastReplyAt: event.message.createdAt,
+                }
+              : item,
+          );
+        } else if (
+          event.kind === "DELETED" &&
+          event.message.parentId &&
+          prevEntry &&
+          !prevEntry.deletedAt
+        ) {
+          merged = merged.map((item) =>
+            item.id === event.message.parentId
+              ? { ...item, replyCount: Math.max(0, (item.replyCount ?? 0) - 1) }
+              : item,
+          );
+        }
+
+        return {
+          items: merged,
+          hasMore: prev?.hasMore ?? false,
+          nextBeforeSeq: merged.length > 0 ? merged[0].seq : null,
+          nextAfterSeq: merged.length > 0 ? merged[merged.length - 1].seq : null,
+        };
+      });
+
       if (event.kind === "CREATED") {
         setOptimisticList((prev) =>
           prev.filter((item) => item.clientMsgId !== event.message.clientMsgId),
         );
       }
+      if (event.kind === "PIN_UPDATED") {
+        queryClient.invalidateQueries({ queryKey: ["pins", channel.id] });
+      }
     });
-  }, [channel.id, catchUpAfterSeq, upsertInCache]);
+  }, [channel.id, catchUpAfterSeq, queryClient]);
 
   useEffect(() => {
     if (connectEpoch > initialEpochRef.current && lastSeqRef.current > 0) {
@@ -453,6 +517,81 @@ export function ChatPane({
       toast.error(getApiErrorMessage(err, "Không thể đánh dấu chưa đọc"));
     },
   });
+
+  const reactionMutation = useMutation({
+    mutationFn: ({
+      messageId,
+      emoji,
+      hasReacted,
+    }: {
+      messageId: string;
+      emoji: string;
+      hasReacted: boolean;
+    }) => (hasReacted ? removeReaction(messageId, emoji) : addReaction(messageId, emoji)),
+    onSuccess: (updated) => {
+      setReactionPickerMsgId(null);
+      upsertInCache([updated]);
+    },
+    onError: (err) => {
+      toast.error(getApiErrorMessage(err, "Cập nhật biểu cảm thất bại"));
+    },
+  });
+
+  const pinMutation = useMutation({
+    mutationFn: ({ messageId, pinned }: { messageId: string; pinned: boolean }) =>
+      pinned ? unpinMessage(channel.id, messageId).then(() => null) : pinMessage(channel.id, messageId),
+    onSuccess: (pinItem, vars) => {
+      if (pinItem) {
+        upsertInCache([pinItem.message]);
+        toast.success("Đã ghim tin nhắn vào kênh");
+      } else {
+        queryClient.setQueryData<MessagePage>(["messages", channel.id], (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            items: prev.items.map((m) => (m.id === vars.messageId ? { ...m, pinned: false } : m)),
+          };
+        });
+        toast.success("Đã bỏ ghim tin nhắn");
+      }
+      queryClient.invalidateQueries({ queryKey: ["pins", channel.id] });
+    },
+    onError: (err) => {
+      toast.error(getApiErrorMessage(err, "Thao tác ghim thất bại"));
+    },
+  });
+
+  const bookmarkMutation = useMutation({
+    mutationFn: ({ messageId, bookmarked }: { messageId: string; bookmarked: boolean }) =>
+      bookmarked ? removeBookmark(messageId).then(() => null) : addBookmark(messageId),
+    onSuccess: (updated, vars) => {
+      if (updated) {
+        upsertInCache([updated]);
+        toast.success("Đã lưu tin nhắn vào bookmark");
+      } else {
+        queryClient.setQueryData<MessagePage>(["messages", channel.id], (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            items: prev.items.map((m) =>
+              m.id === vars.messageId ? { ...m, bookmarked: false } : m,
+            ),
+          };
+        });
+        toast.success("Đã bỏ lưu tin nhắn");
+      }
+      queryClient.invalidateQueries({ queryKey: ["bookmarks"] });
+    },
+    onError: (err) => {
+      toast.error(getApiErrorMessage(err, "Thao tác bookmark thất bại"));
+    },
+  });
+
+  const messageById = useMemo(() => {
+    const map = new Map<string, ChatMessage>();
+    for (const m of messages) map.set(m.id, m);
+    return map;
+  }, [messages]);
 
   const autocompleteOptions = useMemo<AutocompleteOption[]>(() => {
     if (!autocomplete) return [];
@@ -857,6 +996,10 @@ export function ChatPane({
                   !editMutation.isPending;
                 const previewUrl = !isDeleted ? extractFirstUrl(msg.body) : null;
                 const senderPresence = presences.get(msg.senderId);
+                const reactions = msg.reactions ?? [];
+                const isMentionedMe =
+                  !isDeleted && (msg.mentionedUserIds ?? []).includes(currentUserId);
+                const parentMsg = msg.parentId ? messageById.get(msg.parentId) : undefined;
 
                 return (
                   <div key={msg.id}>
@@ -884,7 +1027,11 @@ export function ChatPane({
                       className={`group relative flex gap-3 rounded-[8px] px-2.5 transition ${
                         isEditing
                           ? `bg-[var(--color-brand-soft)]/60 ${grouped ? "my-1 py-2" : "mt-2.5 py-2.5"}`
-                          : `hover:bg-[var(--color-neutral-100)] ${grouped ? "py-1" : "mt-2.5 pt-2 pb-1.5"}`
+                          : `${
+                              isMentionedMe
+                                ? "border-l-2 border-[var(--color-action-primary)] bg-[var(--color-brand-soft)]/35 hover:bg-[var(--color-brand-soft)]/50"
+                                : "hover:bg-[var(--color-neutral-100)]"
+                            } ${grouped ? "py-1" : "mt-2.5 pt-2 pb-1.5"}`
                       }`}
                     >
                       {grouped ? (
@@ -912,6 +1059,25 @@ export function ChatPane({
                       )}
 
                       <div className="min-w-0 flex-1">
+                        {msg.parentId && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenThread(msg.parentId!)}
+                            className="mb-1 inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-[5px] bg-[var(--color-neutral-100)] px-2 py-0.5 text-[11.5px] text-[var(--color-text-muted)] transition hover:text-[var(--color-text-primary)]"
+                          >
+                            <CornerDownRight size={11} className="shrink-0" />
+                            <span className="truncate">
+                              {parentMsg
+                                ? `Trả lời ${parentMsg.senderDisplayName}: ${
+                                    parentMsg.deletedAt
+                                      ? "Tin nhắn đã bị xóa"
+                                      : parentMsg.body.slice(0, 60)
+                                  }`
+                                : "Trả lời trong thread"}
+                            </span>
+                          </button>
+                        )}
+
                         {!grouped && (
                           <div className="mb-0.5 flex flex-wrap items-baseline gap-2">
                             <span className="text-[14px] font-semibold text-[var(--color-text-primary)]">
@@ -931,6 +1097,12 @@ export function ChatPane({
                             <span className="font-mono text-[10px] text-[var(--color-text-muted)] opacity-60">
                               #{msg.seq}
                             </span>
+                            {msg.pinned && !isDeleted && (
+                              <span className="inline-flex items-center gap-1 rounded-[4px] bg-[var(--color-neutral-100)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--color-text-secondary)]">
+                                <Pin size={10} />
+                                <span>Đã ghim</span>
+                              </span>
+                            )}
                             {isEditing && (
                               <span className="rounded-[4px] bg-[var(--color-brand-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--color-brand-soft-fg)]">
                                 Đang sửa
@@ -1052,12 +1224,166 @@ export function ChatPane({
                           <>
                             <MessageMarkdown body={msg.body} edited={Boolean(msg.editedAt)} />
                             {previewUrl && <LinkPreviewCard url={previewUrl} />}
+
+                            {reactions.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                {reactions.map((r) => {
+                                  const reacted = r.userIds.includes(currentUserId);
+                                  return (
+                                    <button
+                                      key={r.emoji}
+                                      type="button"
+                                      disabled={Boolean(channel.archivedAt)}
+                                      onClick={() =>
+                                        reactionMutation.mutate({
+                                          messageId: msg.id,
+                                          emoji: r.emoji,
+                                          hasReacted: reacted,
+                                        })
+                                      }
+                                      className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[12px] transition ${
+                                        reacted
+                                          ? "bg-[var(--color-brand-soft)] font-medium text-[var(--color-brand-soft-fg)]"
+                                          : "bg-[var(--color-action-secondary-bg)] text-[var(--color-text-secondary)] hover:bg-[var(--color-action-secondary-bg-hover)] hover:text-[var(--color-text-primary)]"
+                                      }`}
+                                    >
+                                      <span>{r.emoji}</span>
+                                      <span className="font-mono text-[11px]">{r.count}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {(msg.replyCount ?? 0) > 0 && (
+                              <div className="mt-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenThread(msg.id)}
+                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] bg-[var(--color-action-secondary-bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--color-action-primary)] transition hover:bg-[var(--color-action-secondary-bg-hover)]"
+                                >
+                                  <MessageSquareText size={13} />
+                                  <span>{msg.replyCount} trả lời</span>
+                                  {msg.lastReplyAt && (
+                                    <span className="text-[11px] font-normal text-[var(--color-text-muted)]">
+                                      · gần nhất {formatTime(msg.lastReplyAt)}
+                                    </span>
+                                  )}
+                                </button>
+                              </div>
+                            )}
                           </>
                         )}
                       </div>
 
                       {!isDeleted && !isEditing && (
                         <div className="absolute -top-3 right-2 hidden items-center gap-0.5 rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-0.5 group-hover:flex">
+                          {!channel.archivedAt && (
+                            <>
+                              {(["👍", "❤️"] as const).map((quickEmoji) => {
+                                const existing = reactions.find((r) => r.emoji === quickEmoji);
+                                return (
+                                  <button
+                                    key={quickEmoji}
+                                    type="button"
+                                    title={`Thả ${quickEmoji}`}
+                                    onClick={() =>
+                                      reactionMutation.mutate({
+                                        messageId: msg.id,
+                                        emoji: quickEmoji,
+                                        hasReacted: Boolean(
+                                          existing?.userIds.includes(currentUserId),
+                                        ),
+                                      })
+                                    }
+                                    className="cw-btn cw-btn-ghost !h-7 !w-7 !p-0 text-[13px]"
+                                  >
+                                    {quickEmoji}
+                                  </button>
+                                );
+                              })}
+
+                              <div className="relative">
+                                <button
+                                  type="button"
+                                  title="Thêm biểu cảm"
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    const listBottom =
+                                      listRef.current?.getBoundingClientRect().bottom ?? 800;
+                                    const btnBottom = e.currentTarget.getBoundingClientRect().bottom;
+                                    setReactionPickerPlacement(
+                                      listBottom - btnBottom < 260 ? "top" : "bottom",
+                                    );
+                                    setReactionPickerMsgId((cur) =>
+                                      cur === msg.id ? null : msg.id,
+                                    );
+                                  }}
+                                  className="cw-btn cw-btn-ghost !h-7 !w-7 !p-0"
+                                >
+                                  <SmilePlus size={13} />
+                                </button>
+                                {reactionPickerMsgId === msg.id && (
+                                  <EmojiPickerPopover
+                                    align="right"
+                                    placement={reactionPickerPlacement}
+                                    onSelect={(emoji) => {
+                                      const existing = reactions.find((r) => r.emoji === emoji);
+                                      reactionMutation.mutate({
+                                        messageId: msg.id,
+                                        emoji,
+                                        hasReacted: Boolean(
+                                          existing?.userIds.includes(currentUserId),
+                                        ),
+                                      });
+                                    }}
+                                    onClose={() => setReactionPickerMsgId(null)}
+                                  />
+                                )}
+                              </div>
+                            </>
+                          )}
+
+                          <button
+                            type="button"
+                            title="Trả lời trong thread"
+                            onClick={() => onOpenThread(msg.parentId ?? msg.id)}
+                            className="cw-btn cw-btn-ghost !h-7 !w-7 !p-0"
+                          >
+                            <MessageSquareText size={13} />
+                          </button>
+
+                          {!channel.archivedAt && (
+                            <button
+                              type="button"
+                              title={msg.pinned ? "Bỏ ghim tin nhắn" : "Ghim tin nhắn"}
+                              onClick={() =>
+                                pinMutation.mutate({ messageId: msg.id, pinned: msg.pinned })
+                              }
+                              className={`cw-btn cw-btn-ghost !h-7 !w-7 !p-0 ${
+                                msg.pinned ? "!text-[var(--color-action-primary)]" : ""
+                              }`}
+                            >
+                              {msg.pinned ? <PinOff size={13} /> : <Pin size={13} />}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            title={msg.bookmarked ? "Bỏ lưu bookmark" : "Lưu bookmark"}
+                            onClick={() =>
+                              bookmarkMutation.mutate({
+                                messageId: msg.id,
+                                bookmarked: msg.bookmarked,
+                              })
+                            }
+                            className={`cw-btn cw-btn-ghost !h-7 !w-7 !p-0 ${
+                              msg.bookmarked ? "!text-[var(--color-action-primary)]" : ""
+                            }`}
+                          >
+                            <Bookmark size={13} fill={msg.bookmarked ? "currentColor" : "none"} />
+                          </button>
+
                           <button
                             type="button"
                             title="Đánh dấu chưa đọc từ đây"

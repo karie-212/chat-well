@@ -5,26 +5,23 @@ import {
   Bell,
   BellOff,
   BellRing,
-  Check,
-  Copy,
+  Bookmark,
   Ellipsis,
   Hash,
-  KeyRound,
   Lock,
   LogOut,
   Menu,
-  MessageSquare,
   Moon,
+  Pin,
   Plus,
   SlidersHorizontal,
   Sun,
   Timer,
-  Trash2,
   UserPlus,
-  Users,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import chatWellLogo from "../../assets/logo.png";
 import { getApiErrorMessage } from "../../shared/api/httpClient";
 import { useTheme } from "../../shared/hooks/useTheme";
 import { Select } from "../../shared/ui/Select";
@@ -43,6 +40,7 @@ import {
   inviteToChannel,
   joinChannel,
   leaveChannel,
+  openDm,
   updateChannelNotifications,
   updateChannelSettings,
   type ChannelSummary,
@@ -52,16 +50,21 @@ import {
 } from "../channel/channelApi";
 import { ChannelSidebar } from "../channel/ChannelSidebar";
 import { ChatPane } from "../chat/ChatPane";
+import { fetchChannelPins } from "../chat/messageApi";
+import { PinsDrawer, SavedAndMentionsDrawer } from "../thread/SavedAndMentionsDrawer";
+import { ThreadDrawer } from "../thread/ThreadDrawer";
 import {
-  getPresenceDotClass,
-  getPresenceLabel,
-  PresenceStatusMenu,
-} from "./PresenceStatusMenu";
+  CreateOrJoinWorkspaceModal,
+  type WorkspaceModalTab,
+} from "./CreateOrJoinWorkspaceModal";
+import { PresenceStatusMenu } from "./PresenceStatusMenu";
 import { QuickSwitcherModal } from "./QuickSwitcherModal";
+import { WorkspaceOverviewPage } from "./WorkspaceOverviewPage";
 import {
   acceptInvite,
   createInvite,
   createWorkspace,
+  deleteWorkspace,
   fetchInvites,
   fetchMembers,
   fetchWorkspaces,
@@ -69,24 +72,7 @@ import {
   updateMemberRole,
   type CreatedInviteResponse,
 } from "./workspaceApi";
-
-function slugify(input: string): string {
-  return input
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 50);
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
-  return name.slice(0, 2).toUpperCase();
-}
+import { getInitials } from "./workspaceUtils";
 
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -98,18 +84,19 @@ export function WorkspaceShell() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
+  const [rightPanel, setRightPanel] = useState<
+    | { kind: "thread"; messageId: string }
+    | { kind: "pins" }
+    | { kind: "bookmarks" }
+    | { kind: "mentions" }
+    | null
+  >(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [headerPopover, setHeaderPopover] = useState<"invite" | "menu" | null>(null);
   const headerActionsRef = useRef<HTMLDivElement>(null);
-  const [showCreate, setShowCreate] = useState(false);
-  const [wsName, setWsName] = useState("");
-  const [wsSlug, setWsSlug] = useState("");
-  const [joinToken, setJoinToken] = useState("");
+  const [workspaceModalTab, setWorkspaceModalTab] = useState<WorkspaceModalTab | null>(null);
   const [createdInvite, setCreatedInvite] = useState<CreatedInviteResponse | null>(null);
-  const [copiedToken, setCopiedToken] = useState(false);
-  const [inviteRole, setInviteRole] = useState<"MEMBER" | "ADMIN">("MEMBER");
-  const [inviteMaxUses, setInviteMaxUses] = useState(5);
 
   // Channel settings modal state (category, topic, slowmode)
   const [showChannelSettings, setShowChannelSettings] = useState(false);
@@ -170,6 +157,13 @@ export function WorkspaceShell() {
   const channels = useMemo(() => channelsQuery.data ?? [], [channelsQuery.data]);
   const activeChannel =
     channels.find((c) => c.id === selectedChannelId && c.joined) ?? null;
+
+  const activeChannelPinsQuery = useQuery({
+    queryKey: ["pins", activeChannel?.id],
+    queryFn: () => fetchChannelPins(activeChannel!.id),
+    enabled: Boolean(activeChannel),
+  });
+  const activePinCount = activeChannelPinsQuery.data?.length ?? 0;
   const joinedChannelIdsKey = channels
     .filter((c) => c.joined)
     .map((c) => c.id)
@@ -307,12 +301,10 @@ export function WorkspaceShell() {
       queryClient.invalidateQueries({ queryKey: ["workspaces"] });
       setSelectedId(created.id);
       setSelectedChannelId(null);
-      setWsName("");
-      setWsSlug("");
-      setShowCreate(false);
+      setCreatedInvite(null);
+      setWorkspaceModalTab(null);
       toast.success(`Đã tạo workspace ${created.name}`);
     },
-    onError: (err) => toast.error(getApiErrorMessage(err, "Tạo workspace thất bại")),
   });
 
   const joinMutation = useMutation({
@@ -321,10 +313,24 @@ export function WorkspaceShell() {
       queryClient.invalidateQueries({ queryKey: ["workspaces"] });
       setSelectedId(joined.id);
       setSelectedChannelId(null);
-      setJoinToken("");
+      setCreatedInvite(null);
+      setWorkspaceModalTab(null);
       toast.success(`Đã tham gia workspace ${joined.name}`);
     },
-    onError: (err) => toast.error(getApiErrorMessage(err, "Không thể tham gia")),
+  });
+
+  const deleteWsMutation = useMutation({
+    mutationFn: deleteWorkspace,
+    onSuccess: (_data, deletedId) => {
+      queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+      if (selectedId === deletedId) {
+        setSelectedId(null);
+      }
+      setSelectedChannelId(null);
+      setCreatedInvite(null);
+      toast.success("Đã xóa workspace");
+    },
+    onError: (err) => toast.error(getApiErrorMessage(err, "Xóa workspace thất bại")),
   });
 
   const createInviteMutation = useMutation({
@@ -332,8 +338,8 @@ export function WorkspaceShell() {
       createInvite(activeId!, payload),
     onSuccess: (res) => {
       setCreatedInvite(res);
-      setCopiedToken(false);
       queryClient.invalidateQueries({ queryKey: ["workspace-invites", activeId] });
+      toast.success("Đã tạo mã mời mới");
     },
     onError: (err) => toast.error(getApiErrorMessage(err, "Tạo lời mời thất bại")),
   });
@@ -426,6 +432,15 @@ export function WorkspaceShell() {
     onError: (err) => toast.error(getApiErrorMessage(err, "Không thể tham gia kênh")),
   });
 
+  const openDmMutation = useMutation({
+    mutationFn: (targetUserId: string) => openDm(activeId!, targetUserId),
+    onSuccess: (dm) => {
+      queryClient.invalidateQueries({ queryKey: ["channels", activeId] });
+      setSelectedChannelId(dm.id);
+    },
+    onError: (err) => toast.error(getApiErrorMessage(err, "Không thể mở tin nhắn trực tiếp")),
+  });
+
   function openChannelSettings() {
     if (!activeChannel) return;
     setEditCategory(activeChannel.category ?? "");
@@ -457,69 +472,19 @@ export function WorkspaceShell() {
     });
   }
 
-  function handleCreateWorkspace(e: FormEvent) {
-    e.preventDefault();
-    const name = wsName.trim();
-    const slug = wsSlug.trim() || slugify(name);
-    if (!name) {
-      toast.error("Tên workspace không được trống");
-      return;
-    }
-    if (name.length > 80) {
-      toast.error("Tên workspace tối đa 80 ký tự");
-      return;
-    }
-    if (!slug) {
-      toast.error("Slug không được trống");
-      return;
-    }
-    if (slug.length < 2 || slug.length > 50) {
-      toast.error("Slug từ 2 đến 50 ký tự");
-      return;
-    }
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
-      toast.error("Slug chỉ gồm chữ thường, số và dấu gạch ngang");
-      return;
-    }
-    createWsMutation.mutate({ name, slug });
-  }
-
-  function handleJoin(e: FormEvent) {
-    e.preventDefault();
-    const token = joinToken.trim();
-    if (!token) {
-      toast.error("Vui lòng nhập mã lời mời");
-      return;
-    }
-    joinMutation.mutate(token);
-  }
-
-  function handleCreateInvite() {
-    if (!Number.isInteger(inviteMaxUses) || inviteMaxUses < 1 || inviteMaxUses > 1000) {
-      toast.error("Số lượt tối đa phải từ 1 đến 1000");
-      return;
-    }
-    createInviteMutation.mutate({
-      role: inviteRole,
-      maxUses: inviteMaxUses,
-      expiresInHours: 48,
-    });
-  }
-
-  function handleCopyInvite(token: string) {
-    navigator.clipboard?.writeText(token);
-    setCopiedToken(true);
-    setTimeout(() => setCopiedToken(false), 1800);
-  }
-
   const navigationRails = (
     <div className="flex h-full shrink-0">
       <aside className="flex w-[60px] shrink-0 flex-col items-center gap-2.5 border-r border-[var(--color-border-default)] bg-[var(--color-neutral-50)] py-3">
         <div
           title="Chat-Well"
-          className="mb-1 flex h-9 w-9 items-center justify-center rounded-[8px] bg-[var(--color-action-primary)] text-[var(--color-text-on-action)]"
+          className="mb-1 flex h-9 w-11 items-center justify-center"
         >
-          <MessageSquare size={18} strokeWidth={2} />
+          <img
+            src={chatWellLogo}
+            alt="Chat-Well"
+            className="h-auto w-full select-none object-contain"
+            draggable={false}
+          />
         </div>
 
         <div className="h-px w-7 bg-[var(--color-border-default)]" />
@@ -534,13 +499,14 @@ export function WorkspaceShell() {
               onClick={() => {
                 setSelectedId(ws.id);
                 setSelectedChannelId(null);
+                setRightPanel(null);
                 setHeaderPopover(null);
                 setCreatedInvite(null);
               }}
-              className={`flex h-10 w-10 items-center justify-center rounded-[10px] border text-[13px] font-bold transition ${
+              className={`flex h-10 w-10 cursor-pointer items-center justify-center rounded-[10px] text-[13px] font-bold transition ${
                 isActive
-                  ? "border-[var(--color-action-primary)] bg-[var(--color-brand-soft)] text-[var(--color-brand-soft-fg)]"
-                  : "border-[var(--color-border-default)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)]"
+                  ? "bg-[var(--color-action-primary)] text-[var(--color-text-on-action)]"
+                  : "bg-[var(--color-action-secondary-bg)] text-[var(--color-text-secondary)] hover:bg-[var(--color-action-secondary-bg-hover)] hover:text-[var(--color-text-primary)]"
               }`}
             >
               {getInitials(ws.name)}
@@ -550,13 +516,13 @@ export function WorkspaceShell() {
 
         <button
           type="button"
-          title="Tạo workspace mới"
+          title="Tạo hoặc tham gia workspace"
+          aria-label="Tạo hoặc tham gia workspace"
           onClick={() => {
-            setSelectedChannelId(null);
-            setShowCreate((v) => !v);
+            setWorkspaceModalTab("create");
             setMobileNavOpen(false);
           }}
-          className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-dashed border-[var(--color-border-input)] bg-transparent text-[var(--color-text-muted)] transition hover:border-[var(--color-border-focus)] hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)]"
+          className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-[10px] border border-dashed border-[var(--color-border-input)] bg-transparent text-[var(--color-text-muted)] transition hover:border-[var(--color-border-focus)] hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)]"
         >
           <Plus size={18} />
         </button>
@@ -593,6 +559,9 @@ export function WorkspaceShell() {
           activeChannelId={activeChannel?.id ?? null}
           onSelectChannel={(id) => {
             setSelectedChannelId(id);
+            setRightPanel((prev) =>
+              prev && (prev.kind === "thread" || prev.kind === "pins") ? null : prev,
+            );
             setShowChannelSettings(false);
             setHeaderPopover(null);
             setMobileNavOpen(false);
@@ -710,6 +679,27 @@ export function WorkspaceShell() {
 
               return (
                 <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRightPanel((cur) => (cur?.kind === "pins" ? null : { kind: "pins" }))
+                    }
+                    aria-label="Tin nhắn đã ghim"
+                    title="Tin nhắn đã ghim"
+                    className={`cw-btn cw-btn-ghost relative !h-8 ${
+                      activePinCount > 0 ? "!px-2 gap-1" : "cw-btn--icon !w-8"
+                    } ${
+                      rightPanel?.kind === "pins"
+                        ? "!bg-[var(--color-brand-soft)] !text-[var(--color-brand-soft-fg)]"
+                        : ""
+                    }`}
+                  >
+                    <Pin size={15} />
+                    {activePinCount > 0 && (
+                      <span className="font-mono text-[11px] font-semibold">{activePinCount}</span>
+                    )}
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleCycleNotificationLevel}
@@ -862,6 +852,45 @@ export function WorkspaceShell() {
               );
             })()}
 
+            {activeWorkspace && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRightPanel((cur) =>
+                      cur?.kind === "mentions" ? null : { kind: "mentions" },
+                    )
+                  }
+                  aria-label="Nhắc đến bạn"
+                  title="Nhắc đến bạn (@mentions)"
+                  className={`cw-btn cw-btn-ghost cw-btn--icon !h-8 !w-8 ${
+                    rightPanel?.kind === "mentions"
+                      ? "!bg-[var(--color-brand-soft)] !text-[var(--color-brand-soft-fg)]"
+                      : ""
+                  }`}
+                >
+                  <AtSign size={15} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRightPanel((cur) =>
+                      cur?.kind === "bookmarks" ? null : { kind: "bookmarks" },
+                    )
+                  }
+                  aria-label="Tin nhắn đã lưu"
+                  title="Tin nhắn đã lưu (Bookmarks)"
+                  className={`cw-btn cw-btn-ghost cw-btn--icon !h-8 !w-8 ${
+                    rightPanel?.kind === "bookmarks"
+                      ? "!bg-[var(--color-brand-soft)] !text-[var(--color-brand-soft-fg)]"
+                      : ""
+                  }`}
+                >
+                  <Bookmark size={15} />
+                </button>
+              </>
+            )}
+
             {!activeWorkspace && user && (
               <PresenceStatusMenu
                 myPresence={myPresenceQuery.data}
@@ -873,275 +902,105 @@ export function WorkspaceShell() {
           </div>
         </header>
 
-        {activeChannel && user ? (
-          <div className="min-h-0 flex-1">
-            <ChatPane
-              key={activeChannel.id}
-              channel={activeChannel}
-              currentUserId={user.id}
-              currentUserDisplayName={user.displayName}
-              canModerate={canManageInvites}
-              members={membersQuery.data ?? []}
-              channels={channels}
-              presences={presences}
-            />
-          </div>
-        ) : (
-          <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-            <div className="mx-auto max-w-5xl space-y-6">
-              <div className="cw-card flex flex-wrap items-center justify-between gap-4 p-4">
-                <div>
-                  <div className="text-[14px] font-semibold text-[var(--color-text-primary)]">
-                    Tham gia Workspace bằng mã mời
-                  </div>
-                  <p className="text-[12px] text-[var(--color-text-muted)]">
-                    Dán mã mời nhận được từ quản trị viên workspace khác
-                  </p>
-                </div>
-                <form
-                  onSubmit={handleJoin}
-                  noValidate
-                  className="flex w-full items-center gap-2 sm:w-auto"
-                >
-                  <input
-                    type="text"
-                    value={joinToken}
-                    onChange={(e) => setJoinToken(e.target.value)}
-                    placeholder="Nhập mã lời mời..."
-                    className="cw-field cw-field--sm flex-1 sm:w-60"
-                  />
-                  <button
-                    type="submit"
-                    disabled={joinMutation.isPending}
-                    className="cw-btn cw-btn-primary cw-btn--sm"
-                  >
-                    <UserPlus size={14} />
-                    <span>Tham gia</span>
-                  </button>
-                </form>
-              </div>
-
-              {(showCreate || (!workspacesQuery.isLoading && workspaces.length === 0)) && (
-                <form
-                  onSubmit={handleCreateWorkspace}
-                  noValidate
-                  className="cw-card max-w-lg space-y-4 p-5"
-                >
-                  <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">
-                    Tạo Workspace mới
-                  </h2>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-[12px] font-medium text-[var(--color-text-secondary)]">
-                        Tên workspace
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={wsName}
-                        onChange={(e) => {
-                          setWsName(e.target.value);
-                          setWsSlug(slugify(e.target.value));
-                        }}
-                        placeholder="Ví dụ: Engineering"
-                        className="cw-field cw-field--sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[12px] font-medium text-[var(--color-text-secondary)]">
-                        Slug
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={wsSlug}
-                        onChange={(e) => setWsSlug(e.target.value)}
-                        placeholder="engineering"
-                        className="cw-field cw-field--sm font-mono"
-                      />
-                    </div>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={createWsMutation.isPending}
-                    className="cw-btn cw-btn-primary cw-btn--sm"
-                  >
-                    <Plus size={15} />
-                    <span>{createWsMutation.isPending ? "Đang tạo..." : "Tạo workspace"}</span>
-                  </button>
-                </form>
-              )}
-
-              {activeWorkspace && (
-                <div className="grid gap-6 lg:grid-cols-2">
-                  <section className="cw-card p-5">
-                    <div className="flex items-center justify-between border-b border-[var(--color-border-subtle)] pb-3">
-                      <div className="flex items-center gap-2">
-                        <Users size={16} className="text-[var(--color-text-muted)]" />
-                        <h2 className="text-[15px] font-semibold">
-                          Thành viên ({membersQuery.data?.length ?? 0})
-                        </h2>
-                      </div>
-                    </div>
-
-                    <ul className="mt-2 divide-y divide-[var(--color-border-subtle)]">
-                      {(membersQuery.data ?? []).map((member) => {
-                        const mp = presences.get(member.userId);
-                        const status = mp?.status ?? "OFFLINE";
-                        return (
-                          <li
-                            key={member.userId}
-                            className="flex items-center justify-between gap-3 py-3 text-[13px]"
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-avatar-bg)] text-[12px] font-bold text-[var(--color-avatar-fg)]">
-                                {getInitials(member.displayName)}
-                                <span
-                                  title={getPresenceLabel(status)}
-                                  className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--color-bg-surface)] ${getPresenceDotClass(
-                                    status,
-                                  )}`}
-                                />
-                              </span>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 truncate font-medium text-[var(--color-text-primary)]">
-                                  <span className="truncate">{member.displayName}</span>
-                                  {mp?.customEmoji && <span>{mp.customEmoji}</span>}
-                                </div>
-                                <div className="truncate text-[12px] text-[var(--color-text-muted)]">
-                                  {mp?.customText ? mp.customText : member.email}
-                                </div>
-                              </div>
-                            </div>
-                            {activeWorkspace.role === "OWNER" && member.role !== "OWNER" ? (
-                              <Select
-                                value={member.role}
-                                className="w-28"
-                                options={[
-                                  { value: "MEMBER", label: "MEMBER" },
-                                  { value: "ADMIN", label: "ADMIN" },
-                                ]}
-                                onChange={(role) =>
-                                  roleMutation.mutate({
-                                    userId: member.userId,
-                                    role: role as "ADMIN" | "MEMBER",
-                                  })
-                                }
-                              />
-                            ) : (
-                              <span
-                                className={`cw-badge ${
-                                  member.role === "OWNER" ? "cw-badge-brand" : "cw-badge-neutral"
-                                }`}
-                              >
-                                {member.role}
-                              </span>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </section>
-
-                  {canManageInvites && (
-                    <section className="cw-card p-5">
-                      <div className="flex items-center gap-2 border-b border-[var(--color-border-subtle)] pb-3">
-                        <KeyRound size={16} className="text-[var(--color-text-muted)]" />
-                        <h2 className="text-[15px] font-semibold">Lời mời tham gia</h2>
-                      </div>
-
-                      <div className="mt-4 flex flex-wrap items-end gap-2.5">
-                        <div>
-                          <label className="mb-1 block text-[12px] font-medium text-[var(--color-text-secondary)]">
-                            Vai trò
-                          </label>
-                          <Select
-                            value={inviteRole}
-                            className="w-28"
-                            options={[
-                              { value: "MEMBER", label: "MEMBER" },
-                              { value: "ADMIN", label: "ADMIN" },
-                            ]}
-                            onChange={(val) => setInviteRole(val as "ADMIN" | "MEMBER")}
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[12px] font-medium text-[var(--color-text-secondary)]">
-                            Số lượt tối đa
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            max={1000}
-                            value={inviteMaxUses}
-                            onChange={(e) => setInviteMaxUses(Number(e.target.value))}
-                            className="cw-field cw-field--sm !w-24"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleCreateInvite}
-                          className="cw-btn cw-btn-submit cw-btn--sm"
-                        >
-                          <Plus size={14} />
-                          <span>Tạo mã mời</span>
-                        </button>
-                      </div>
-
-                      {createdInvite && (
-                        <div className="mt-4 rounded-[8px] border border-[var(--color-success-soft-border)] bg-[var(--color-success-soft-bg)] p-3 text-[12px]">
-                          <div className="flex items-center justify-between gap-2 font-medium text-[var(--color-success-soft-fg)]">
-                            <span>Mã mời (chỉ hiển thị 1 lần)</span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyInvite(createdInvite.token)}
-                              className="cw-btn cw-btn-secondary !h-7 !px-2 !text-[12px]"
-                            >
-                              {copiedToken ? <Check size={13} /> : <Copy size={13} />}
-                              <span>{copiedToken ? "Đã chép" : "Sao chép"}</span>
-                            </button>
-                          </div>
-                          <code className="mt-2 block break-all rounded-[6px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-2 text-[12px] text-[var(--color-text-primary)]">
-                            {createdInvite.token}
-                          </code>
-                          <div className="mt-1.5 break-all text-[var(--color-text-muted)]">
-                            Link trực tiếp: {window.location.origin}/invite/{createdInvite.token}
-                          </div>
-                        </div>
-                      )}
-
-                      <ul className="mt-4 divide-y divide-[var(--color-border-subtle)] text-[13px]">
-                        {(invitesQuery.data ?? []).map((inv) => (
-                          <li key={inv.id} className="flex items-center justify-between py-2.5">
-                            <div className="flex items-center gap-2">
-                              <span className="cw-badge cw-badge-neutral">{inv.role}</span>
-                              <span className="font-mono text-[12px] text-[var(--color-text-muted)]">
-                                {inv.usedCount}/{inv.maxUses} lượt
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => revokeInviteMutation.mutate(inv.id)}
-                              className="cw-btn cw-btn-danger-soft !h-7 !px-2.5 !text-[12px]"
-                            >
-                              <Trash2 size={13} />
-                              <span>Thu hồi</span>
-                            </button>
-                          </li>
-                        ))}
-                        {(invitesQuery.data ?? []).length === 0 && (
-                          <li className="py-3 text-[12px] text-[var(--color-text-muted)]">
-                            Chưa có lời mời nào đang hoạt động
-                          </li>
-                        )}
-                      </ul>
-                    </section>
-                  )}
-                </div>
-              )}
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          {activeChannel && user ? (
+            <div className="min-h-0 min-w-0 flex-1">
+              <ChatPane
+                key={activeChannel.id}
+                channel={activeChannel}
+                currentUserId={user.id}
+                currentUserDisplayName={user.displayName}
+                canModerate={canManageInvites}
+                members={membersQuery.data ?? []}
+                channels={channels}
+                presences={presences}
+                onOpenThread={(messageId) => setRightPanel({ kind: "thread", messageId })}
+              />
             </div>
-          </main>
-        )}
+          ) : (
+            <div className="min-h-0 min-w-0 flex-1 flex flex-col">
+              <WorkspaceOverviewPage
+            key={activeId ?? "empty"}
+            currentUserId={user?.id ?? ""}
+            currentUserDisplayName={user?.displayName ?? ""}
+            workspaces={workspaces}
+            isLoadingWorkspaces={workspacesQuery.isLoading}
+            activeWorkspace={activeWorkspace}
+            members={membersQuery.data ?? []}
+            channels={channels}
+            invites={invitesQuery.data ?? []}
+            presences={presences}
+            canManageInvites={canManageInvites}
+            createdInvite={createdInvite}
+            isCreatingWorkspace={createWsMutation.isPending}
+            isJoiningWorkspace={joinMutation.isPending}
+            isCreatingInvite={createInviteMutation.isPending}
+            isRevokingInvite={revokeInviteMutation.isPending}
+            isDeletingWorkspace={deleteWsMutation.isPending}
+            isJoiningChannel={quickJoinChannelMutation.isPending}
+            isOpeningDm={openDmMutation.isPending}
+            onOpenWorkspaceModal={(tab) => setWorkspaceModalTab(tab)}
+            onCreateWorkspace={(payload) => createWsMutation.mutateAsync(payload)}
+            onJoinWorkspace={(token) => joinMutation.mutateAsync(token)}
+            onSelectWorkspace={(wsId) => {
+              setHeaderPopover(null);
+              setSelectedId(wsId);
+              setSelectedChannelId(null);
+              setCreatedInvite(null);
+            }}
+            onSelectChannel={(channelId) => {
+              setHeaderPopover(null);
+              setSelectedChannelId(channelId);
+            }}
+            onJoinChannel={(channelId) => quickJoinChannelMutation.mutate(channelId)}
+            onStartDm={(targetUserId) => openDmMutation.mutate(targetUserId)}
+            onUpdateMemberRole={(userId, role) => roleMutation.mutate({ userId, role })}
+            onCreateInvite={(payload) => createInviteMutation.mutate(payload)}
+            onDismissCreatedInvite={() => setCreatedInvite(null)}
+            onRevokeInvite={(inviteId) => revokeInviteMutation.mutate(inviteId)}
+            onDeleteWorkspace={(workspaceId) => deleteWsMutation.mutateAsync(workspaceId)}
+          />
+            </div>
+          )}
+
+          {rightPanel && activeWorkspace && user && (
+            <div
+              className="fixed inset-0 z-40 flex justify-end bg-black/35 lg:static lg:inset-auto lg:z-auto lg:h-full lg:shrink-0 lg:bg-transparent"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) setRightPanel(null);
+              }}
+            >
+              <div className="h-full w-full max-w-[420px] lg:w-auto lg:max-w-none">
+                {rightPanel.kind === "thread" && activeChannel ? (
+                  <ThreadDrawer
+                    key={rightPanel.messageId}
+                    channel={activeChannel}
+                    rootMessageId={rightPanel.messageId}
+                    currentUserId={user.id}
+                    canModerate={canManageInvites}
+                    onClose={() => setRightPanel(null)}
+                  />
+                ) : rightPanel.kind === "pins" && activeChannel ? (
+                  <PinsDrawer
+                    channel={activeChannel}
+                    onOpenThread={(messageId) => setRightPanel({ kind: "thread", messageId })}
+                    onClose={() => setRightPanel(null)}
+                  />
+                ) : rightPanel.kind === "bookmarks" || rightPanel.kind === "mentions" ? (
+                  <SavedAndMentionsDrawer
+                    mode={rightPanel.kind}
+                    workspaceId={activeWorkspace.id}
+                    onSelectChannel={(chId) => {
+                      setSelectedChannelId(chId);
+                      setRightPanel(null);
+                    }}
+                    onClose={() => setRightPanel(null)}
+                  />
+                ) : null}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {showChannelSettings && activeChannel && (
@@ -1236,6 +1095,19 @@ export function WorkspaceShell() {
             </div>
           </form>
         </div>
+      )}
+
+      {workspaceModalTab && (
+        <CreateOrJoinWorkspaceModal
+          key={workspaceModalTab}
+          open
+          initialTab={workspaceModalTab}
+          onClose={() => setWorkspaceModalTab(null)}
+          isCreating={createWsMutation.isPending}
+          isJoining={joinMutation.isPending}
+          onCreateWorkspace={(payload) => createWsMutation.mutateAsync(payload)}
+          onJoinWorkspace={(token) => joinMutation.mutateAsync(token)}
+        />
       )}
 
       <QuickSwitcherModal

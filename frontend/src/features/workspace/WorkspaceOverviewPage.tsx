@@ -583,7 +583,7 @@ export function WorkspaceOverviewPage({
                     <button
                       type="button"
                       onClick={() => setShowAllChannels((v) => !v)}
-                      className="mt-3 w-full cursor-pointer rounded-[8px] border border-[var(--color-border-subtle)] bg-[var(--color-neutral-50)] py-1.5 text-[12.5px] font-medium text-[var(--color-text-secondary)] transition hover:border-[var(--color-border-focus)] hover:text-[var(--color-text-primary)]"
+                      className="cw-btn cw-btn-secondary mt-3 w-full !h-8 !text-[12.5px] !font-medium"
                     >
                       {showAllChannels
                         ? "Thu gọn danh sách kênh"
