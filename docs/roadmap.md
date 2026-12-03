@@ -1,4 +1,4 @@
-# Lộ trình Ghost
+# Lộ trình Chat-Well
 
 13 phase, mỗi phase một phiên. Phase sau chỉ dựa vào phase trước; hết mỗi phase app chạy được. Backend trước, frontend của phase đó ngay sau, để luôn nhìn thấy kết quả.
 

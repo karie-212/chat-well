@@ -21,7 +21,7 @@ flowchart LR
 
 ### Testcontainers + `@ServiceConnection`
 * **Quyết định:** Dùng `TestcontainersConfiguration` gắn `@ServiceConnection` cho `PostgreSQLContainer` (`postgres:16-alpine`) và Redis (`redis:7-alpine`) thay vì H2 in-memory.
-* **Lý do:** H2 không hỗ trợ các tính năng PostgreSQL đặc thù của Ghost (`unaccent`, `tsvector`, `GIN`, `FOR UPDATE SKIP LOCKED`, partial unique index, trigger). `@ServiceConnection` tự động inject URL/port/credentials động của container vào Spring Boot mà không cần cấu hình tay trong `application-test.yml`.
+* **Lý do:** H2 không hỗ trợ các tính năng PostgreSQL đặc thù của Chat-Well (`unaccent`, `tsvector`, `GIN`, `FOR UPDATE SKIP LOCKED`, partial unique index, trigger). `@ServiceConnection` tự động inject URL/port/credentials động của container vào Spring Boot mà không cần cấu hình tay trong `application-test.yml`.
 
 ### `ddl-auto: validate` + Flyway
 * **Quyết định:** Tắt tự động sinh bảng của Hibernate, mọi thay đổi schema đi qua Flyway và Hibernate chỉ kiểm tra khớp (`validate`).
@@ -48,7 +48,7 @@ flowchart LR
 ## 4. 8 câu hỏi tự kiểm tra
 
 1. `@ServiceConnection` trong Spring Boot 3.1+ giải quyết vấn đề gì khi viết test với Testcontainers?
-2. Tại sao không nên dùng H2 in-memory để test cho hệ thống Ghost?
+2. Tại sao không nên dùng H2 in-memory để test cho hệ thống Chat-Well?
 3. Sự khác nhau giữa `ddl-auto: update` và `ddl-auto: validate` là gì? Tại sao dự án chọn `validate`?
 4. `ProblemDetail` (RFC 7807) gồm những trường chuẩn nào?
 5. Tại sao trong `GlobalExceptionHandler`, handler cho `Exception.class` không nên trả `ex.getMessage()` trực tiếp về cho client?

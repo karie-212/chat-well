@@ -9,11 +9,11 @@
         <relativePath/>
     </parent>
 
-    <groupId>vn.ghost</groupId>
-    <artifactId>ghost</artifactId>
+    <groupId>vn.chatwell</groupId>
+    <artifactId>chat-well</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>ghost</name>
-    <description>Ghost - realtime multi-workspace group chat</description>
+    <name>chat-well</name>
+    <description>Chat-Well - realtime multi-workspace group chat</description>
 
     <properties>
         <java.version>21</java.version>

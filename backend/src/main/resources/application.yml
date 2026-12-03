@@ -1,6 +1,6 @@
 spring:
   application:
-    name: ghost
+    name: chat-well
   # Đọc .env ở thư mục backend hoặc thư mục gốc repo (nếu có); biến môi trường thật vẫn được ưu tiên.
   config:
     import:
@@ -8,7 +8,7 @@ spring:
       - optional:file:../.env[.properties]
 
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:ghost}
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:chatwell}
     username: ${POSTGRES_USER}
     password: ${POSTGRES_PASSWORD}
 
@@ -27,7 +27,7 @@ spring:
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD}
 
-ghost:
+chatwell:
   auth:
     jwt-secret: ${JWT_SECRET}
     access-token-ttl: ${JWT_ACCESS_TTL:15m}
@@ -37,4 +37,4 @@ ghost:
     endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
     access-key: ${MINIO_ROOT_USER}
     secret-key: ${MINIO_ROOT_PASSWORD}
-    bucket: ${MINIO_BUCKET:ghost}
+    bucket: ${MINIO_BUCKET:chatwell}

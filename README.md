@@ -1,4 +1,4 @@
-# Ghost
+# Chat-Well
 
 Ứng dụng chat nhóm realtime đa workspace, được xây dựng theo kiến trúc **Modular Monolith** với trọng tâm vào độ tin cậy của dữ liệu (thứ tự tin nhắn, idempotency, chống race condition, và đồng bộ không mất tin khi rớt mạng).
 
@@ -22,7 +22,7 @@
 ```text
 chat-well/
 ├── backend/
-│   ├── src/main/java/vn/ghost/
+│   ├── src/main/java/vn/chatwell/
 │   │   ├── identity/       # Đăng ký, đăng nhập, JWT, xoay refresh token
 │   │   ├── workspace/      # Workspace, phân quyền OWNER/ADMIN/MEMBER, lời mời nguyên tử
 │   │   ├── channel/        # Kênh PUBLIC/PRIVATE/DM, kiểm tra quyền dùng chung

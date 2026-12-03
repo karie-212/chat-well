@@ -1,4 +1,4 @@
-# Ghost
+# Chat-Well
 
 Chat nhóm realtime nhiều workspace. Java 21, Spring Boot 3.5 (WebSocket STOMP), PostgreSQL 16, Redis, MinIO, React + Vite + Tailwind.
 
@@ -20,7 +20,7 @@ Chat nhóm realtime nhiều workspace. Java 21, Spring Boot 3.5 (WebSocket STOMP
 ## Cách làm việc
 - Một phase một phiên. Không thêm tính năng ngoài phase hiện tại.
 - Phần nghiệp vụ cốt lõi (gửi tin, đồng bộ sau nối lại, fan-out, outbox) do tôi viết tay; Claude viết test, boilerplate, review.
-- Thông điệp commit ngắn, tiếng Việt, dạng `loại: nội dung` (feat, fix, test, refactor, chore). Không ghi số phase, không thêm Co-Authored-By hay attribution.
+- Thông điệp commit ngắn, tiếng Anh, dạng `type: summary` (feat, fix, test, refactor, chore, docs). Không ghi số phase, không thêm Co-Authored-By hay attribution.
 - Thư mục `..\secure-shop` là dự án cũ của tôi, chỉ để tham khảo cấu hình JWT, OAuth2, Tailwind, Vite. Đọc lấy ý, không sao chép nguyên file.
 
 ## Chế độ học (bắt buộc)
@@ -32,8 +32,8 @@ Chat nhóm realtime nhiều workspace. Java 21, Spring Boot 3.5 (WebSocket STOMP
 
 ## Cấu trúc thư mục
 ```text
-ghost/
-  backend/src/main/java/vn/ghost/
+chat-well/
+  backend/src/main/java/vn/chatwell/
     identity/ workspace/ channel/ messaging/ file/ notification/ moderation/ shared/
   backend/src/main/resources/db/migration/   V1 ... V9
   frontend/src/
