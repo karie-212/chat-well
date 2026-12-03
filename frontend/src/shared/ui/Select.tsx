@@ -61,14 +61,14 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`cw-field flex items-center justify-between gap-2 text-left ${
+        className={`cw-field flex items-center justify-between gap-2 whitespace-nowrap text-left ${
           size === "sm" ? "cw-field--sm" : ""
-        } ${open ? "!border-[var(--color-border-focus)]" : ""} ${
+        } ${open ? "border-[var(--color-border-focus)]" : ""} ${
           disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
         }`}
       >
         <span
-          className={`truncate ${
+          className={`min-w-0 flex-1 truncate ${
             selected ? "text-[var(--color-text-primary)]" : "text-[var(--color-text-muted)]"
           }`}
         >
