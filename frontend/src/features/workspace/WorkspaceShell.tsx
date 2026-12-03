@@ -18,18 +18,24 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { getApiErrorMessage } from "../../shared/api/httpClient";
 import { useTheme } from "../../shared/hooks/useTheme";
 import { Select } from "../../shared/ui/Select";
 import { useToast } from "../../shared/ui/Toast";
-import { useRealtimeStatus } from "../../shared/ws/stompClient";
+import {
+  subscribeChannelEvents,
+  subscribeWorkspacePresence,
+  useRealtimeStatus,
+} from "../../shared/ws/stompClient";
 import { useAuth } from "../auth/AuthContext";
 import {
   archiveChannel,
   fetchChannels,
+  fetchWorkspacePresence,
   inviteToChannel,
   leaveChannel,
+  type ChannelSummary,
 } from "../channel/channelApi";
 import { ChannelSidebar } from "../channel/ChannelSidebar";
 import { ChatPane } from "../chat/ChatPane";
@@ -112,9 +118,70 @@ export function WorkspaceShell() {
     enabled: Boolean(activeId && canManageInvites),
   });
 
-  const channels = channelsQuery.data ?? [];
+  const presenceQuery = useQuery({
+    queryKey: ["workspace-presence", activeId],
+    queryFn: () => fetchWorkspacePresence(activeId!),
+    enabled: Boolean(activeId),
+  });
+
+  const onlineUserIds = useMemo(
+    () => new Set(presenceQuery.data?.onlineUserIds ?? []),
+    [presenceQuery.data],
+  );
+
+  const channels = useMemo(() => channelsQuery.data ?? [], [channelsQuery.data]);
   const activeChannel =
     channels.find((c) => c.id === selectedChannelId && c.joined) ?? null;
+  const joinedChannelIdsKey = channels
+    .filter((c) => c.joined)
+    .map((c) => c.id)
+    .join(",");
+
+  // Live workspace online/offline presence updates
+  useEffect(() => {
+    if (!activeId) return;
+    return subscribeWorkspacePresence(activeId, (event) => {
+      queryClient.setQueryData<{ onlineUserIds: string[] }>(
+        ["workspace-presence", activeId],
+        (prev) => {
+          const next = new Set(prev?.onlineUserIds ?? []);
+          if (event.online) {
+            next.add(event.userId);
+          } else {
+            next.delete(event.userId);
+          }
+          return { onlineUserIds: Array.from(next) };
+        },
+      );
+    });
+  }, [activeId, queryClient]);
+
+  // Increment unread count in sidebar when non-active joined channels receive new messages
+  useEffect(() => {
+    if (!activeId || !joinedChannelIdsKey || !user) return;
+    const channelIds = joinedChannelIdsKey.split(",");
+    const unsubs = channelIds
+      .filter((id) => id !== selectedChannelId)
+      .map((channelId) =>
+        subscribeChannelEvents(channelId, (event) => {
+          if (event.kind !== "CREATED" || event.message.senderId === user.id) return;
+          queryClient.setQueryData<ChannelSummary[]>(["channels", activeId], (prev) =>
+            prev?.map((ch) =>
+              ch.id === channelId
+                ? {
+                    ...ch,
+                    lastSeq: Math.max(ch.lastSeq, event.message.seq),
+                    unreadCount: ch.unreadCount + 1,
+                  }
+                : ch,
+            ),
+          );
+        }),
+      );
+    return () => {
+      for (const unsub of unsubs) unsub();
+    };
+  }, [activeId, joinedChannelIdsKey, selectedChannelId, user, queryClient]);
 
   const createWsMutation = useMutation({
     mutationFn: createWorkspace,
@@ -327,6 +394,7 @@ export function WorkspaceShell() {
           currentUserId={user.id}
           channels={channels}
           members={membersQuery.data ?? []}
+          onlineUserIds={onlineUserIds}
           activeChannelId={activeChannel?.id ?? null}
           onSelectChannel={(id) => {
             setSelectedChannelId(id);
@@ -599,8 +667,20 @@ export function WorkspaceShell() {
                           className="flex items-center justify-between gap-3 py-3 text-[13px]"
                         >
                           <div className="flex min-w-0 items-center gap-2.5">
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-avatar-bg)] text-[12px] font-bold text-[var(--color-avatar-fg)]">
+                            <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--color-avatar-bg)] text-[12px] font-bold text-[var(--color-avatar-fg)]">
                               {getInitials(member.displayName)}
+                              <span
+                                title={
+                                  onlineUserIds.has(member.userId)
+                                    ? "Đang trực tuyến"
+                                    : "Ngoại tuyến"
+                                }
+                                className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--color-bg-surface)] ${
+                                  onlineUserIds.has(member.userId)
+                                    ? "bg-emerald-500"
+                                    : "bg-[var(--color-neutral-200)]"
+                                }`}
+                              />
                             </span>
                             <div className="min-w-0">
                               <div className="truncate font-medium text-[var(--color-text-primary)]">

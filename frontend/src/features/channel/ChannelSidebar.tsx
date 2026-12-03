@@ -18,6 +18,7 @@ interface ChannelSidebarProps {
   currentUserId: string;
   channels: ChannelSummary[];
   members: MemberSummary[];
+  onlineUserIds: Set<string>;
   activeChannelId: string | null;
   onSelectChannel: (channelId: string | null) => void;
 }
@@ -28,6 +29,7 @@ export function ChannelSidebar({
   currentUserId,
   channels,
   members,
+  onlineUserIds,
   activeChannelId,
   onSelectChannel,
 }: ChannelSidebarProps) {
@@ -220,6 +222,7 @@ export function ChannelSidebar({
           <ul className="mt-1.5 space-y-0.5">
             {dmChannels.map((ch) => {
               const isActive = ch.id === activeChannelId;
+              const peerOnline = Boolean(ch.dmPeer && onlineUserIds.has(ch.dmPeer.userId));
               return (
                 <li key={ch.id}>
                   <button
@@ -232,7 +235,15 @@ export function ChannelSidebar({
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      <AtSign size={15} className="shrink-0 opacity-75" />
+                      <span className="relative flex shrink-0 items-center">
+                        <AtSign size={15} className="opacity-75" />
+                        <span
+                          title={peerOnline ? "Đang trực tuyến" : "Ngoại tuyến"}
+                          className={`absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--color-bg-surface)] ${
+                            peerOnline ? "bg-emerald-500" : "bg-[var(--color-neutral-200)]"
+                          }`}
+                        />
+                      </span>
                       <span className="truncate">{ch.dmPeer?.displayName ?? "DM"}</span>
                     </span>
                     {ch.unreadCount > 0 && (

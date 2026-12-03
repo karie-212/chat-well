@@ -11,18 +11,33 @@ export interface MessageRealtimeEvent {
   message: ChatMessage;
 }
 
-type EventHandler = (event: MessageRealtimeEvent) => void;
+export interface TypingRealtimeEvent {
+  channelId: string;
+  userId: string;
+  displayName: string;
+  expiresAt: string;
+}
+
+export interface PresenceRealtimeEvent {
+  workspaceId: string;
+  userId: string;
+  online: boolean;
+}
 
 interface ActiveListener {
-  channelId: string;
-  handler: EventHandler;
+  destination: string;
+  handler: (body: string) => void;
   stompSub: StompSubscription | null;
 }
 
 let client: Client | null = null;
+let heartbeatTimer: number | null = null;
 let connectionState: ConnectionState = "disconnected";
+let connectEpoch = 0;
+
 const stateListeners = new Set<() => void>();
-const channelListeners = new Set<ActiveListener>();
+const epochListeners = new Set<() => void>();
+const topicListeners = new Set<ActiveListener>();
 
 function setConnectionState(next: ConnectionState) {
   if (connectionState === next) return;
@@ -32,22 +47,39 @@ function setConnectionState(next: ConnectionState) {
   }
 }
 
+function bumpConnectEpoch() {
+  connectEpoch += 1;
+  for (const listener of epochListeners) {
+    listener();
+  }
+}
+
 function getWsUrl(): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${protocol}//${window.location.host}/ws`;
 }
 
-function attachStompSub(entry: ActiveListener) {
+function attachSub(entry: ActiveListener) {
   if (!client || !client.connected) return;
   entry.stompSub?.unsubscribe();
-  entry.stompSub = client.subscribe(`/topic/channels/${entry.channelId}`, (frame: IMessage) => {
-    try {
-      const event = JSON.parse(frame.body) as MessageRealtimeEvent;
-      entry.handler(event);
-    } catch {
-      // ignore malformed frame
-    }
+  entry.stompSub = client.subscribe(entry.destination, (frame: IMessage) => {
+    entry.handler(frame.body);
   });
+}
+
+function stopHeartbeatTimer() {
+  if (heartbeatTimer !== null) {
+    window.clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
+
+function startHeartbeatTimer() {
+  stopHeartbeatTimer();
+  publishPresenceHeartbeat();
+  heartbeatTimer = window.setInterval(() => {
+    publishPresenceHeartbeat();
+  }, 20000);
 }
 
 export function connectRealtime() {
@@ -69,14 +101,18 @@ export function connectRealtime() {
     },
     onConnect: () => {
       setConnectionState("connected");
-      for (const entry of channelListeners) {
-        attachStompSub(entry);
+      for (const entry of topicListeners) {
+        attachSub(entry);
       }
+      startHeartbeatTimer();
+      bumpConnectEpoch();
     },
     onDisconnect: () => {
+      stopHeartbeatTimer();
       setConnectionState("disconnected");
     },
     onWebSocketClose: () => {
+      stopHeartbeatTimer();
       if (nextClient.active) {
         setConnectionState("connecting");
       } else {
@@ -93,7 +129,8 @@ export function connectRealtime() {
 }
 
 export function disconnectRealtime() {
-  for (const entry of channelListeners) {
+  stopHeartbeatTimer();
+  for (const entry of topicListeners) {
     entry.stompSub?.unsubscribe();
     entry.stompSub = null;
   }
@@ -105,16 +142,47 @@ export function disconnectRealtime() {
   }
 }
 
-export function subscribeChannelEvents(channelId: string, handler: EventHandler): () => void {
-  const entry: ActiveListener = { channelId, handler, stompSub: null };
-  channelListeners.add(entry);
+function subscribeJson<T>(destination: string, handler: (event: T) => void): () => void {
+  const entry: ActiveListener = {
+    destination,
+    handler: (body) => {
+      try {
+        handler(JSON.parse(body) as T);
+      } catch {
+        // ignore malformed frame
+      }
+    },
+    stompSub: null,
+  };
+  topicListeners.add(entry);
   if (client?.connected) {
-    attachStompSub(entry);
+    attachSub(entry);
   }
   return () => {
     entry.stompSub?.unsubscribe();
-    channelListeners.delete(entry);
+    topicListeners.delete(entry);
   };
+}
+
+export function subscribeChannelEvents(
+  channelId: string,
+  handler: (event: MessageRealtimeEvent) => void,
+): () => void {
+  return subscribeJson(`/topic/channels/${channelId}`, handler);
+}
+
+export function subscribeChannelTyping(
+  channelId: string,
+  handler: (event: TypingRealtimeEvent) => void,
+): () => void {
+  return subscribeJson(`/topic/channels/${channelId}/typing`, handler);
+}
+
+export function subscribeWorkspacePresence(
+  workspaceId: string,
+  handler: (event: PresenceRealtimeEvent) => void,
+): () => void {
+  return subscribeJson(`/topic/workspaces/${workspaceId}/presence`, handler);
 }
 
 export function publishChannelMessage(
@@ -132,6 +200,24 @@ export function publishChannelMessage(
   return true;
 }
 
+export function publishTyping(channelId: string): void {
+  if (!client || !client.connected) return;
+  client.publish({
+    destination: `/app/channels/${channelId}/typing`,
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+}
+
+export function publishPresenceHeartbeat(): void {
+  if (!client || !client.connected) return;
+  client.publish({
+    destination: "/app/presence/heartbeat",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+}
+
 function subscribeState(listener: () => void): () => void {
   stateListeners.add(listener);
   return () => {
@@ -139,10 +225,25 @@ function subscribeState(listener: () => void): () => void {
   };
 }
 
-function getStateSnapshot(): ConnectionState {
-  return connectionState;
+function subscribeEpoch(listener: () => void): () => void {
+  epochListeners.add(listener);
+  return () => {
+    epochListeners.delete(listener);
+  };
 }
 
 export function useRealtimeStatus(): ConnectionState {
-  return useSyncExternalStore(subscribeState, getStateSnapshot, getStateSnapshot);
+  return useSyncExternalStore(
+    subscribeState,
+    () => connectionState,
+    () => connectionState,
+  );
+}
+
+export function useRealtimeConnectEpoch(): number {
+  return useSyncExternalStore(
+    subscribeEpoch,
+    () => connectEpoch,
+    () => connectEpoch,
+  );
 }

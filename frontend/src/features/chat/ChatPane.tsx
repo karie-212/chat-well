@@ -21,9 +21,12 @@ import { getApiErrorMessage } from "../../shared/api/httpClient";
 import { useToast } from "../../shared/ui/Toast";
 import {
   publishChannelMessage,
+  publishTyping,
   subscribeChannelEvents,
+  subscribeChannelTyping,
+  useRealtimeConnectEpoch,
 } from "../../shared/ws/stompClient";
-import type { ChannelSummary } from "../channel/channelApi";
+import { markChannelRead, type ChannelSummary } from "../channel/channelApi";
 import {
   deleteMessage,
   editMessage,
@@ -102,10 +105,12 @@ export function ChatPane({
 }: ChatPaneProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const connectEpoch = useRealtimeConnectEpoch();
 
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [draft, setDraft] = useState("");
   const [optimisticList, setOptimisticList] = useState<OptimisticMessage[]>([]);
+  const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -113,6 +118,11 @@ export function ChatPane({
   const bottomRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lastSeqRef = useRef<number>(0);
+  const lastMarkedReadRef = useRef<number>(0);
+  const lastTypingSentRef = useRef<number>(0);
+  const initialEpochRef = useRef<number>(connectEpoch);
+  const typingTimersRef = useRef<Map<string, number>>(new Map());
 
   const messagesQuery = useQuery({
     queryKey: ["messages", channel.id],
@@ -122,6 +132,10 @@ export function ChatPane({
   const messages = messagesQuery.data?.items ?? [];
   const hasMore = messagesQuery.data?.hasMore ?? false;
   const lastSeq = messages.length > 0 ? messages[messages.length - 1].seq : 0;
+
+  useEffect(() => {
+    lastSeqRef.current = lastSeq;
+  }, [lastSeq]);
 
   const upsertInCache = useCallback(
     (incoming: ChatMessage[], nextHasMore?: boolean) => {
@@ -138,9 +152,28 @@ export function ChatPane({
     [channel.id, queryClient],
   );
 
-  // Subscribe to realtime channel events over STOMP (fanned out via Redis Pub/Sub)
+  const catchUpAfterSeq = useCallback(
+    async (afterSeq: number) => {
+      try {
+        const page = await fetchMessages(channel.id, { afterSeq, limit: 100 });
+        if (page.items.length > 0) {
+          upsertInCache(page.items);
+        }
+      } catch {
+        // silent retry on next event or reconnect
+      }
+    },
+    [channel.id, upsertInCache],
+  );
+
+  // Subscribe to realtime channel events + automatic seq gap detection
   useEffect(() => {
     return subscribeChannelEvents(channel.id, (event) => {
+      const currentLast = lastSeqRef.current;
+      if (event.kind === "CREATED" && currentLast > 0 && event.message.seq > currentLast + 1) {
+        void catchUpAfterSeq(currentLast);
+      }
+
       upsertInCache([event.message]);
       if (event.kind === "CREATED") {
         setOptimisticList((prev) =>
@@ -148,7 +181,72 @@ export function ChatPane({
         );
       }
     });
-  }, [channel.id, upsertInCache]);
+  }, [channel.id, catchUpAfterSeq, upsertInCache]);
+
+  // Automatic catch-up sync whenever WebSocket reconnects after disconnect
+  useEffect(() => {
+    if (connectEpoch > initialEpochRef.current && lastSeqRef.current > 0) {
+      void catchUpAfterSeq(lastSeqRef.current);
+    }
+    initialEpochRef.current = connectEpoch;
+  }, [connectEpoch, catchUpAfterSeq]);
+
+  // Subscribe to channel typing events (Redis TTL 4s)
+  useEffect(() => {
+    const timers = typingTimersRef.current;
+    const unsubscribe = subscribeChannelTyping(channel.id, (event) => {
+      if (event.userId === currentUserId) return;
+
+      setTypingUsers((prev) => ({ ...prev, [event.userId]: event.displayName }));
+
+      const existingTimer = timers.get(event.userId);
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+      }
+      const nextTimer = window.setTimeout(() => {
+        timers.delete(event.userId);
+        setTypingUsers((prev) => {
+          if (!(event.userId in prev)) return prev;
+          const copy = { ...prev };
+          delete copy[event.userId];
+          return copy;
+        });
+      }, 4200);
+      timers.set(event.userId, nextTimer);
+    });
+
+    return () => {
+      unsubscribe();
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, [channel.id, currentUserId]);
+
+  // Mark channel read up to latest visible seq & zero unread badge in sidebar
+  useEffect(() => {
+    if (lastSeq <= 0 || lastSeq <= lastMarkedReadRef.current) return;
+    lastMarkedReadRef.current = lastSeq;
+
+    void markChannelRead(channel.id, lastSeq)
+      .then((state) => {
+        queryClient.setQueryData<ChannelSummary[]>(["channels", channel.workspaceId], (prev) =>
+          prev?.map((ch) =>
+            ch.id === channel.id
+              ? {
+                  ...ch,
+                  lastSeq: Math.max(ch.lastSeq, state.channelLastSeq),
+                  unreadCount: state.unreadCount,
+                }
+              : ch,
+          ),
+        );
+      })
+      .catch(() => {
+        // non-blocking read sync
+      });
+  }, [channel.id, channel.workspaceId, lastSeq, queryClient]);
 
   useEffect(() => {
     if (lastSeq > 0 || optimisticList.length > 0) {
@@ -242,7 +340,6 @@ export function ChatPane({
       return;
     }
 
-    // Safety fallback: if STOMP confirmation doesn't arrive within 4s, replay idempotently over REST
     window.setTimeout(() => {
       setOptimisticList((prev) => {
         const stillPending = prev.some(
@@ -287,6 +384,17 @@ export function ChatPane({
     }
   }
 
+  function handleDraftChange(value: string) {
+    setDraft(value);
+    if (value.trim() && !channel.archivedAt) {
+      const now = Date.now();
+      if (now - lastTypingSentRef.current >= 2500) {
+        lastTypingSentRef.current = now;
+        publishTyping(channel.id);
+      }
+    }
+  }
+
   function handleCopy(msg: ChatMessage) {
     navigator.clipboard?.writeText(msg.body);
     setCopiedId(msg.id);
@@ -295,6 +403,7 @@ export function ChatPane({
 
   const channelLabel =
     channel.kind === "DM" ? channel.dmPeer?.displayName ?? "DM" : channel.name ?? "";
+  const activeTyperNames = Object.values(typingUsers);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-bg-page)]">
@@ -333,7 +442,7 @@ export function ChatPane({
               <p className="mt-1 text-[13px] text-[var(--color-text-muted)]">
                 {channel.kind === "DM"
                   ? `Đây là khởi đầu cuộc trò chuyện trực tiếp giữa bạn và ${channelLabel}.`
-                  : `Đây là khởi đầu của kênh ${channelLabel}. Tin nhắn được đồng bộ realtime theo số thứ tự seq.`}
+                  : `Đây là khởi đầu của kênh ${channelLabel}. Tin nhắn được đồng bộ realtime và tự động tải bù khi nối lại.`}
               </p>
             </div>
           )}
@@ -556,6 +665,21 @@ export function ChatPane({
 
       <div className="shrink-0 border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 py-3 sm:px-6">
         <div className="mx-auto max-w-4xl">
+          {activeTyperNames.length > 0 && (
+            <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[12px] text-[var(--color-text-muted)]">
+              <span className="inline-flex gap-0.5">
+                <span className="h-1 w-1 animate-bounce rounded-full bg-[var(--color-text-muted)] [animation-delay:-0.2s]" />
+                <span className="h-1 w-1 animate-bounce rounded-full bg-[var(--color-text-muted)] [animation-delay:-0.1s]" />
+                <span className="h-1 w-1 animate-bounce rounded-full bg-[var(--color-text-muted)]" />
+              </span>
+              <span>
+                {activeTyperNames.length === 1
+                  ? `${activeTyperNames[0]} đang nhập...`
+                  : `${activeTyperNames.slice(0, 2).join(", ")} đang nhập...`}
+              </span>
+            </div>
+          )}
+
           {channel.archivedAt ? (
             <div className="flex items-center justify-center gap-2 rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-neutral-50)] px-4 py-3 text-[13px] text-[var(--color-text-muted)]">
               <Archive size={15} />
@@ -569,7 +693,7 @@ export function ChatPane({
                 maxLength={4000}
                 value={draft}
                 onChange={(e) => {
-                  setDraft(e.target.value);
+                  handleDraftChange(e.target.value);
                   e.target.style.height = "auto";
                   e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
                 }}

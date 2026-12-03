@@ -59,3 +59,25 @@ export function leaveChannel(channelId: string): Promise<void> {
 export function archiveChannel(channelId: string): Promise<void> {
   return apiFetch<void>(`/api/channels/${channelId}/archive`, { method: "POST" });
 }
+
+export interface ReadStateResponse {
+  channelId: string;
+  lastReadSeq: number;
+  channelLastSeq: number;
+  unreadCount: number;
+}
+
+export function markChannelRead(channelId: string, seq: number): Promise<ReadStateResponse> {
+  return apiFetch<ReadStateResponse>(`/api/channels/${channelId}/read`, {
+    method: "POST",
+    body: JSON.stringify({ seq }),
+  });
+}
+
+export interface PresenceResponse {
+  onlineUserIds: string[];
+}
+
+export function fetchWorkspacePresence(workspaceId: string): Promise<PresenceResponse> {
+  return apiFetch<PresenceResponse>(`/api/workspaces/${workspaceId}/presence`);
+}
