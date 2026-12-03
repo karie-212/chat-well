@@ -55,3 +55,18 @@ export function deleteMessage(messageId: string): Promise<ChatMessage> {
     method: "DELETE",
   });
 }
+
+export interface LinkPreview {
+  url: string;
+  title: string | null;
+  description: string | null;
+  imageUrl: string | null;
+  siteName: string | null;
+}
+
+export async function fetchLinkPreview(url: string): Promise<LinkPreview | null> {
+  const res = await apiFetch<LinkPreview | undefined>(
+    `/api/link-preview?url=${encodeURIComponent(url)}`,
+  );
+  return res ?? null;
+}

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   Archive,
+  ArrowDown,
   ArrowUp,
   AtSign,
   Check,
@@ -10,13 +11,16 @@ import {
   Hash,
   Loader2,
   Lock,
+  Mail,
   Pencil,
   RefreshCw,
   RotateCcw,
   SendHorizontal,
+  Smile,
+  Timer,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { getApiErrorMessage } from "../../shared/api/httpClient";
 import { useToast } from "../../shared/ui/Toast";
 import {
@@ -26,7 +30,17 @@ import {
   subscribeChannelTyping,
   useRealtimeConnectEpoch,
 } from "../../shared/ws/stompClient";
-import { markChannelRead, type ChannelSummary } from "../channel/channelApi";
+import {
+  markChannelRead,
+  markChannelUnread,
+  type ChannelSummary,
+  type UserPresence,
+} from "../channel/channelApi";
+import { getPresenceDotClass, getPresenceLabel } from "../workspace/PresenceStatusMenu";
+import type { MemberSummary } from "../workspace/workspaceApi";
+import { clearChannelDraft, getChannelDraft, saveChannelDraft } from "./draftStorage";
+import { EmojiPickerPopover } from "./EmojiPickerPopover";
+import { LinkPreviewCard } from "./LinkPreviewCard";
 import {
   deleteMessage,
   editMessage,
@@ -35,12 +49,17 @@ import {
   type ChatMessage,
   type MessagePage,
 } from "./messageApi";
+import { extractFirstUrl } from "./markdownParser";
+import { MessageMarkdown } from "./MessageMarkdown";
 
 interface ChatPaneProps {
   channel: ChannelSummary;
   currentUserId: string;
   currentUserDisplayName: string;
   canModerate: boolean;
+  members: MemberSummary[];
+  channels: ChannelSummary[];
+  presences: Map<string, UserPresence>;
 }
 
 interface OptimisticMessage {
@@ -50,12 +69,38 @@ interface OptimisticMessage {
   status: "sending" | "failed";
 }
 
+interface AutocompleteTrigger {
+  kind: "@" | "#";
+  query: string;
+  startIndex: number;
+  endIndex: number;
+}
+
+interface AutocompleteOption {
+  key: string;
+  label: string;
+  sublabel: string;
+  insertText: string;
+}
+
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
   if (parts.length >= 2) {
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   }
   return name.slice(0, 2).toUpperCase();
+}
+
+function normalizeSearch(input: string): string {
+  return input
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function toMentionHandle(member: MemberSummary): string {
+  const local = member.email.split("@")[0] ?? member.displayName;
+  return local.replace(/[^a-zA-Z0-9_.-]/g, "") || member.displayName.replace(/\s+/g, "_");
 }
 
 function formatTime(iso: string): string {
@@ -97,29 +142,63 @@ function mergeBySeq(existing: ChatMessage[], incoming: ChatMessage[]): ChatMessa
   return Array.from(map.values()).sort((a, b) => a.seq - b.seq);
 }
 
+function detectAutocomplete(value: string, cursorPos: number): AutocompleteTrigger | null {
+  const before = value.slice(0, cursorPos);
+  const match = before.match(/(?:^|\s)([@#])([^\s@#]*)$/);
+  if (!match) return null;
+  const kind = match[1] as "@" | "#";
+  const query = match[2] ?? "";
+  const startIndex = cursorPos - query.length - 1;
+  return { kind, query, startIndex, endIndex: cursorPos };
+}
+
+function formatSlowmode(seconds: number): string {
+  if (seconds < 60) return `${seconds} giây`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} phút`;
+  return `${Math.floor(seconds / 3600)} giờ`;
+}
+
 export function ChatPane({
   channel,
   currentUserId,
   currentUserDisplayName,
   canModerate,
+  members,
+  channels,
+  presences,
 }: ChatPaneProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const connectEpoch = useRealtimeConnectEpoch();
 
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => getChannelDraft(channel.id));
   const [optimisticList, setOptimisticList] = useState<OptimisticMessage[]>([]);
   const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [showEditEmojiPicker, setShowEditEmojiPicker] = useState(false);
+  const [editEmojiPlacement, setEditEmojiPlacement] = useState<"top" | "bottom">("top");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [autocomplete, setAutocomplete] = useState<AutocompleteTrigger | null>(null);
+  const [autocompleteIdx, setAutocompleteIdx] = useState(0);
+  const [isNearBottom, setIsNearBottom] = useState(true);
+  const [unreadDividerAfterSeq, setUnreadDividerAfterSeq] = useState<number | null>(() =>
+    channel.unreadCount > 0 ? channel.lastReadSeq : null,
+  );
+  const [slowmodeUntil, setSlowmodeUntil] = useState<number>(0);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editTextareaRef = useRef<HTMLTextAreaElement>(null);
   const lastSeqRef = useRef<number>(0);
   const lastMarkedReadRef = useRef<number>(0);
+  const suppressAutoReadRef = useRef<boolean>(false);
+  const initialScrolledRef = useRef<boolean>(false);
+  const isNearBottomRef = useRef<boolean>(true);
   const lastTypingSentRef = useRef<number>(0);
   const initialEpochRef = useRef<number>(connectEpoch);
   const typingTimersRef = useRef<Map<string, number>>(new Map());
@@ -129,13 +208,58 @@ export function ChatPane({
     queryFn: () => fetchMessages(channel.id, { limit: 40 }),
   });
 
-  const messages = messagesQuery.data?.items ?? [];
+  const messages = useMemo(() => messagesQuery.data?.items ?? [], [messagesQuery.data?.items]);
   const hasMore = messagesQuery.data?.hasMore ?? false;
   const lastSeq = messages.length > 0 ? messages[messages.length - 1].seq : 0;
 
   useEffect(() => {
     lastSeqRef.current = lastSeq;
   }, [lastSeq]);
+
+  // Auto-size textarea on mount if restored from saved draft
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (el && el.value) {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    }
+  }, []);
+
+  const resizeEditTextarea = useCallback((el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, []);
+
+  // Focus edit textarea at end of text, auto-size, and keep edit card in view
+  useEffect(() => {
+    if (!editingId) return;
+    const el = editTextareaRef.current;
+    if (!el) return;
+    el.focus();
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+    resizeEditTextarea(el);
+    el.closest("article")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [editingId, resizeEditTextarea]);
+
+  // Tick slowmode countdown timer only while active
+  useEffect(() => {
+    if (slowmodeUntil <= Date.now()) return;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+      if (now >= slowmodeUntil) {
+        window.clearInterval(id);
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [slowmodeUntil]);
+
+  const slowmodeRemainingSec =
+    !canModerate && channel.slowmodeSeconds > 0 && slowmodeUntil > nowTick
+      ? Math.ceil((slowmodeUntil - nowTick) / 1000)
+      : 0;
 
   const upsertInCache = useCallback(
     (incoming: ChatMessage[], nextHasMore?: boolean) => {
@@ -166,7 +290,6 @@ export function ChatPane({
     [channel.id, upsertInCache],
   );
 
-  // Subscribe to realtime channel events + automatic seq gap detection
   useEffect(() => {
     return subscribeChannelEvents(channel.id, (event) => {
       const currentLast = lastSeqRef.current;
@@ -183,7 +306,6 @@ export function ChatPane({
     });
   }, [channel.id, catchUpAfterSeq, upsertInCache]);
 
-  // Automatic catch-up sync whenever WebSocket reconnects after disconnect
   useEffect(() => {
     if (connectEpoch > initialEpochRef.current && lastSeqRef.current > 0) {
       void catchUpAfterSeq(lastSeqRef.current);
@@ -191,7 +313,6 @@ export function ChatPane({
     initialEpochRef.current = connectEpoch;
   }, [connectEpoch, catchUpAfterSeq]);
 
-  // Subscribe to channel typing events (Redis TTL 4s)
   useEffect(() => {
     const timers = typingTimersRef.current;
     const unsubscribe = subscribeChannelTyping(channel.id, (event) => {
@@ -224,32 +345,46 @@ export function ChatPane({
     };
   }, [channel.id, currentUserId]);
 
-  // Mark channel read up to latest visible seq & zero unread badge in sidebar
+  const syncChannelReadState = useCallback(
+    (state: { lastReadSeq: number; channelLastSeq: number; unreadCount: number }) => {
+      queryClient.setQueryData<ChannelSummary[]>(["channels", channel.workspaceId], (prev) =>
+        prev?.map((ch) =>
+          ch.id === channel.id
+            ? {
+                ...ch,
+                lastSeq: Math.max(ch.lastSeq, state.channelLastSeq),
+                lastReadSeq: state.lastReadSeq,
+                unreadCount: state.unreadCount,
+              }
+            : ch,
+        ),
+      );
+    },
+    [channel.id, channel.workspaceId, queryClient],
+  );
+
+  // Mark channel read up to latest visible seq unless user explicitly marked unread
   useEffect(() => {
+    if (suppressAutoReadRef.current) return;
     if (lastSeq <= 0 || lastSeq <= lastMarkedReadRef.current) return;
+    if (initialScrolledRef.current && !isNearBottomRef.current) return;
     lastMarkedReadRef.current = lastSeq;
 
     void markChannelRead(channel.id, lastSeq)
-      .then((state) => {
-        queryClient.setQueryData<ChannelSummary[]>(["channels", channel.workspaceId], (prev) =>
-          prev?.map((ch) =>
-            ch.id === channel.id
-              ? {
-                  ...ch,
-                  lastSeq: Math.max(ch.lastSeq, state.channelLastSeq),
-                  unreadCount: state.unreadCount,
-                }
-              : ch,
-          ),
-        );
-      })
+      .then(syncChannelReadState)
       .catch(() => {
         // non-blocking read sync
       });
-  }, [channel.id, channel.workspaceId, lastSeq, queryClient]);
+  }, [channel.id, lastSeq, syncChannelReadState]);
 
   useEffect(() => {
-    if (lastSeq > 0 || optimisticList.length > 0) {
+    if (lastSeq === 0 && optimisticList.length === 0) return;
+    if (!initialScrolledRef.current) {
+      initialScrolledRef.current = true;
+      bottomRef.current?.scrollIntoView({ behavior: "auto" });
+      return;
+    }
+    if (isNearBottomRef.current || optimisticList.length > 0) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   }, [lastSeq, optimisticList.length]);
@@ -260,6 +395,11 @@ export function ChatPane({
     onSuccess: (sent) => {
       upsertInCache([sent]);
       setOptimisticList((prev) => prev.filter((item) => item.clientMsgId !== sent.clientMsgId));
+      if (!canModerate && channel.slowmodeSeconds > 0) {
+        const until = Date.now() + channel.slowmodeSeconds * 1000;
+        setSlowmodeUntil(until);
+        setNowTick(Date.now());
+      }
     },
     onError: (err, variables) => {
       setOptimisticList((prev) =>
@@ -277,6 +417,8 @@ export function ChatPane({
       upsertInCache([updated]);
       setEditingId(null);
       setEditDraft("");
+      setShowEditEmojiPicker(false);
+      requestAnimationFrame(() => textareaRef.current?.focus());
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err, "Sửa tin nhắn thất bại"));
@@ -289,12 +431,83 @@ export function ChatPane({
       upsertInCache([deleted]);
       if (editingId === deleted.id) {
         setEditingId(null);
+        setEditDraft("");
+        setShowEditEmojiPicker(false);
       }
     },
     onError: (err) => {
       toast.error(getApiErrorMessage(err, "Xóa tin nhắn thất bại"));
     },
   });
+
+  const markUnreadMutation = useMutation({
+    mutationFn: (fromSeq: number) => markChannelUnread(channel.id, fromSeq),
+    onSuccess: (state) => {
+      suppressAutoReadRef.current = true;
+      lastMarkedReadRef.current = state.lastReadSeq;
+      setUnreadDividerAfterSeq(state.lastReadSeq);
+      syncChannelReadState(state);
+      toast.success("Đã đánh dấu chưa đọc từ tin nhắn này");
+    },
+    onError: (err) => {
+      toast.error(getApiErrorMessage(err, "Không thể đánh dấu chưa đọc"));
+    },
+  });
+
+  const autocompleteOptions = useMemo<AutocompleteOption[]>(() => {
+    if (!autocomplete) return [];
+    const q = normalizeSearch(autocomplete.query);
+    if (autocomplete.kind === "@") {
+      return members
+        .filter((m) => {
+          const handle = toMentionHandle(m);
+          return (
+            !q ||
+            normalizeSearch(m.displayName).includes(q) ||
+            normalizeSearch(handle).includes(q)
+          );
+        })
+        .slice(0, 6)
+        .map((m) => {
+          const handle = toMentionHandle(m);
+          return {
+            key: `u:${m.userId}`,
+            label: m.displayName,
+            sublabel: `@${handle}`,
+            insertText: `@${handle} `,
+          };
+        });
+    }
+    return channels
+      .filter((c) => c.kind !== "DM" && c.name && (!q || normalizeSearch(c.name).includes(q)))
+      .slice(0, 6)
+      .map((c) => ({
+        key: `c:${c.id}`,
+        label: `#${c.name}`,
+        sublabel: c.category ?? (c.kind === "PRIVATE" ? "Kênh riêng tư" : "Kênh công khai"),
+        insertText: `#${c.name} `,
+      }));
+  }, [autocomplete, members, channels]);
+
+  function handleListScroll() {
+    const el = listRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    isNearBottomRef.current = nearBottom;
+    setIsNearBottom(nearBottom);
+  }
+
+  function handleJumpToBottom() {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    isNearBottomRef.current = true;
+    setIsNearBottom(true);
+    if (suppressAutoReadRef.current && lastSeq > 0) {
+      suppressAutoReadRef.current = false;
+      setUnreadDividerAfterSeq(null);
+      lastMarkedReadRef.current = lastSeq;
+      void markChannelRead(channel.id, lastSeq).then(syncChannelReadState).catch(() => {});
+    }
+  }
 
   async function handleLoadOlder() {
     if (loadingOlder || messages.length === 0) return;
@@ -334,6 +547,12 @@ export function ChatPane({
   }
 
   function dispatchMessage(clientMsgId: string, body: string) {
+    // When slowmode applies to regular members, use REST so 429 feedback is immediate
+    if (channel.slowmodeSeconds > 0 && !canModerate) {
+      sendRestMutation.mutate({ clientMsgId, body });
+      return;
+    }
+
     const sentOverWs = publishChannelMessage(channel.id, { clientMsgId, body });
     if (!sentOverWs) {
       sendRestMutation.mutate({ clientMsgId, body });
@@ -356,6 +575,15 @@ export function ChatPane({
   function handleSend() {
     const trimmed = draft.trim();
     if (!trimmed || channel.archivedAt) return;
+    if (slowmodeRemainingSec > 0) {
+      toast.error(`Chế độ chậm đang bật — vui lòng chờ ${slowmodeRemainingSec} giây`);
+      return;
+    }
+
+    suppressAutoReadRef.current = false;
+    setUnreadDividerAfterSeq(null);
+    setAutocomplete(null);
+    setShowEmojiPicker(false);
 
     const clientMsgId = crypto.randomUUID();
     setOptimisticList((prev) => [
@@ -363,6 +591,7 @@ export function ChatPane({
       { clientMsgId, body: trimmed, createdAt: new Date().toISOString(), status: "sending" },
     ]);
     setDraft("");
+    clearChannelDraft(channel.id);
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
     }
@@ -377,15 +606,152 @@ export function ChatPane({
     dispatchMessage(item.clientMsgId, item.body);
   }
 
+  function applyAutocomplete(option: AutocompleteOption) {
+    if (!autocomplete) return;
+    const next =
+      draft.slice(0, autocomplete.startIndex) + option.insertText + draft.slice(autocomplete.endIndex);
+    const nextCursor = autocomplete.startIndex + option.insertText.length;
+    setDraft(next);
+    saveChannelDraft(channel.id, next);
+    setAutocomplete(null);
+    setAutocompleteIdx(0);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  }
+
+  function insertEmoji(emoji: string) {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? draft.length;
+    const end = el?.selectionEnd ?? draft.length;
+    const next = draft.slice(0, start) + emoji + draft.slice(end);
+    setDraft(next);
+    saveChannelDraft(channel.id, next);
+    setShowEmojiPicker(false);
+    requestAnimationFrame(() => {
+      if (el) {
+        const pos = start + emoji.length;
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  function startEditing(msg: ChatMessage) {
+    if (editMutation.isPending) return;
+    setEditingId(msg.id);
+    setEditDraft(msg.body);
+    setShowEditEmojiPicker(false);
+  }
+
+  function cancelEditing() {
+    setEditingId(null);
+    setEditDraft("");
+    setShowEditEmojiPicker(false);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
+  function handleSaveEdit(msg: ChatMessage) {
+    if (editMutation.isPending) return;
+    const trimmed = editDraft.trim();
+    if (!trimmed) return;
+    if (trimmed === msg.body.trim()) {
+      cancelEditing();
+      return;
+    }
+    editMutation.mutate({ id: msg.id, body: trimmed });
+  }
+
+  function handleEditKeyDown(e: KeyboardEvent<HTMLTextAreaElement>, msg: ChatMessage) {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (showEditEmojiPicker) {
+        setShowEditEmojiPicker(false);
+        return;
+      }
+      if (!editMutation.isPending) {
+        cancelEditing();
+      }
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSaveEdit(msg);
+    }
+  }
+
+  function insertEditEmoji(emoji: string) {
+    const el = editTextareaRef.current;
+    const start = el?.selectionStart ?? editDraft.length;
+    const end = el?.selectionEnd ?? editDraft.length;
+    const next = editDraft.slice(0, start) + emoji + editDraft.slice(end);
+    setEditDraft(next);
+    setShowEditEmojiPicker(false);
+    requestAnimationFrame(() => {
+      if (el) {
+        const pos = start + emoji.length;
+        el.focus();
+        el.setSelectionRange(pos, pos);
+        resizeEditTextarea(el);
+      }
+    });
+  }
+
   function handleComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (autocomplete && autocompleteOptions.length > 0) {
+      const safeIdx = Math.min(autocompleteIdx, autocompleteOptions.length - 1);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setAutocompleteIdx((i) => (i + 1) % autocompleteOptions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setAutocompleteIdx((i) => (i - 1 + autocompleteOptions.length) % autocompleteOptions.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        applyAutocomplete(autocompleteOptions[safeIdx]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setAutocomplete(null);
+        return;
+      }
+    }
+
+    // Discord/Slack shortcut: ArrowUp on empty composer edits your last message
+    if (e.key === "ArrowUp" && draft.trim() === "" && !channel.archivedAt) {
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const m = messages[i];
+        if (m.senderId === currentUserId && !m.deletedAt) {
+          e.preventDefault();
+          startEditing(m);
+          return;
+        }
+      }
+    }
+
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
   }
 
-  function handleDraftChange(value: string) {
+  function handleDraftChange(value: string, cursorPos: number) {
     setDraft(value);
+    saveChannelDraft(channel.id, value);
+    const trigger = detectAutocomplete(value, cursorPos);
+    setAutocomplete(trigger);
+    setAutocompleteIdx(0);
+
     if (value.trim() && !channel.archivedAt) {
       const now = Date.now();
       if (now - lastTypingSentRef.current >= 2500) {
@@ -404,10 +770,19 @@ export function ChatPane({
   const channelLabel =
     channel.kind === "DM" ? channel.dmPeer?.displayName ?? "DM" : channel.name ?? "";
   const activeTyperNames = Object.values(typingUsers);
+  const firstUnreadMsgId = useMemo(() => {
+    if (unreadDividerAfterSeq === null) return null;
+    const found = messages.find((m) => m.seq > unreadDividerAfterSeq);
+    return found?.id ?? null;
+  }, [messages, unreadDividerAfterSeq]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--color-bg-page)]">
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+    <div className="relative flex h-full min-h-0 flex-col bg-[var(--color-bg-page)]">
+      <div
+        ref={listRef}
+        onScroll={handleListScroll}
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6"
+      >
         <div className="mx-auto flex max-w-4xl flex-col">
           {hasMore ? (
             <div className="mb-5 flex justify-center">
@@ -440,9 +815,11 @@ export function ChatPane({
                 {channel.kind === "DM" ? channelLabel : `# ${channelLabel}`}
               </h2>
               <p className="mt-1 text-[13px] text-[var(--color-text-muted)]">
-                {channel.kind === "DM"
-                  ? `Đây là khởi đầu cuộc trò chuyện trực tiếp giữa bạn và ${channelLabel}.`
-                  : `Đây là khởi đầu của kênh ${channelLabel}. Tin nhắn được đồng bộ realtime và tự động tải bù khi nối lại.`}
+                {channel.topic
+                  ? channel.topic
+                  : channel.kind === "DM"
+                    ? `Đây là khởi đầu cuộc trò chuyện trực tiếp giữa bạn và ${channelLabel}.`
+                    : `Đây là khởi đầu của kênh ${channelLabel}. Tin nhắn được đồng bộ realtime và hỗ trợ Markdown.`}
               </p>
             </div>
           )}
@@ -466,10 +843,20 @@ export function ChatPane({
               {messages.map((msg, idx) => {
                 const prev = idx > 0 ? messages[idx - 1] : undefined;
                 const showDateDivider = !prev || !isSameDay(prev.createdAt, msg.createdAt);
-                const grouped = !showDateDivider && shouldGroupWithPrevious(prev, msg);
+                const showUnreadDivider = firstUnreadMsgId === msg.id;
+                const grouped =
+                  !showDateDivider && !showUnreadDivider && shouldGroupWithPrevious(prev, msg);
                 const isOwn = msg.senderId === currentUserId;
                 const isDeleted = Boolean(msg.deletedAt);
                 const isEditing = editingId === msg.id;
+                const trimmedEdit = isEditing ? editDraft.trim() : "";
+                const canSaveEdit =
+                  isEditing &&
+                  trimmedEdit.length > 0 &&
+                  trimmedEdit !== msg.body.trim() &&
+                  !editMutation.isPending;
+                const previewUrl = !isDeleted ? extractFirstUrl(msg.body) : null;
+                const senderPresence = presences.get(msg.senderId);
 
                 return (
                   <div key={msg.id}>
@@ -483,20 +870,44 @@ export function ChatPane({
                       </div>
                     )}
 
+                    {showUnreadDivider && (
+                      <div className="my-3 flex items-center gap-2.5">
+                        <div className="h-px flex-1 bg-[var(--color-danger)]/60" />
+                        <span className="rounded-full bg-[var(--color-danger)] px-2.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-white">
+                          Tin mới
+                        </span>
+                        <div className="h-px flex-1 bg-[var(--color-danger)]/60" />
+                      </div>
+                    )}
+
                     <article
-                      className={`group relative flex gap-3 rounded-[8px] px-2.5 transition hover:bg-[var(--color-neutral-100)] ${
-                        grouped ? "py-1" : "mt-2.5 pt-2 pb-1.5"
+                      className={`group relative flex gap-3 rounded-[8px] px-2.5 transition ${
+                        isEditing
+                          ? `bg-[var(--color-brand-soft)]/60 ${grouped ? "my-1 py-2" : "mt-2.5 py-2.5"}`
+                          : `hover:bg-[var(--color-neutral-100)] ${grouped ? "py-1" : "mt-2.5 pt-2 pb-1.5"}`
                       }`}
                     >
                       {grouped ? (
                         <div className="flex w-9 shrink-0 items-start justify-end pt-0.5">
-                          <span className="font-mono text-[10px] text-[var(--color-text-muted)] opacity-0 transition group-hover:opacity-100">
+                          <span
+                            className={`font-mono text-[10px] text-[var(--color-text-muted)] transition ${
+                              isEditing ? "opacity-75" : "opacity-0 group-hover:opacity-100"
+                            }`}
+                          >
                             {formatTime(msg.createdAt)}
                           </span>
                         </div>
                       ) : (
-                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-avatar-bg)] text-[12px] font-bold text-[var(--color-avatar-fg)]">
+                        <div className="relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-avatar-bg)] text-[12px] font-bold text-[var(--color-avatar-fg)]">
                           {getInitials(msg.senderDisplayName)}
+                          {senderPresence && (
+                            <span
+                              title={getPresenceLabel(senderPresence.status)}
+                              className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[var(--color-bg-page)] ${getPresenceDotClass(
+                                senderPresence.status,
+                              )}`}
+                            />
+                          )}
                         </div>
                       )}
 
@@ -506,56 +917,130 @@ export function ChatPane({
                             <span className="text-[14px] font-semibold text-[var(--color-text-primary)]">
                               {msg.senderDisplayName}
                             </span>
+                            {senderPresence?.customEmoji && (
+                              <span
+                                title={senderPresence.customText ?? undefined}
+                                className="text-[12px]"
+                              >
+                                {senderPresence.customEmoji}
+                              </span>
+                            )}
                             <span className="text-[11px] text-[var(--color-text-muted)]">
                               {formatTime(msg.createdAt)}
                             </span>
                             <span className="font-mono text-[10px] text-[var(--color-text-muted)] opacity-60">
                               #{msg.seq}
                             </span>
+                            {isEditing && (
+                              <span className="rounded-[4px] bg-[var(--color-brand-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--color-brand-soft-fg)]">
+                                Đang sửa
+                              </span>
+                            )}
                           </div>
                         )}
 
                         {isEditing ? (
-                          <div className="mt-1 space-y-2">
+                          <div className="mt-1 rounded-[10px] border border-[var(--color-action-primary)]/55 bg-[var(--color-bg-surface)] shadow-xs transition focus-within:border-[var(--color-action-primary)] focus-within:ring-2 focus-within:ring-[var(--color-action-primary)]/15">
                             <textarea
+                              ref={editTextareaRef}
                               value={editDraft}
-                              onChange={(e) => setEditDraft(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Escape") {
-                                  setEditingId(null);
-                                } else if (e.key === "Enter" && !e.shiftKey) {
-                                  e.preventDefault();
-                                  if (editDraft.trim()) {
-                                    editMutation.mutate({ id: msg.id, body: editDraft.trim() });
-                                  }
-                                }
+                              onChange={(e) => {
+                                setEditDraft(e.target.value);
+                                resizeEditTextarea(e.target);
                               }}
-                              rows={2}
+                              onKeyDown={(e) => handleEditKeyDown(e, msg)}
+                              rows={1}
                               maxLength={4000}
-                              className="cw-field !h-auto py-2 leading-relaxed"
-                              autoFocus
+                              readOnly={editMutation.isPending}
+                              placeholder="Nhập nội dung tin nhắn..."
+                              aria-label="Chỉnh sửa tin nhắn"
+                              className="block max-h-[220px] w-full resize-none overflow-y-auto bg-transparent px-3 pt-2.5 pb-2 text-[14px] leading-relaxed text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none read-only:opacity-65"
                             />
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={!editDraft.trim() || editMutation.isPending}
-                                onClick={() =>
-                                  editMutation.mutate({ id: msg.id, body: editDraft.trim() })
-                                }
-                                className="cw-btn cw-btn-primary cw-btn--sm !h-7 !px-3 !text-[12px]"
-                              >
-                                Lưu thay đổi
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingId(null)}
-                                className="cw-btn cw-btn-secondary cw-btn--sm !h-7 !px-3 !text-[12px]"
-                              >
-                                Hủy
-                              </button>
-                              <span className="text-[11px] text-[var(--color-text-muted)]">
-                                Esc để hủy · Enter để lưu
-                              </span>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[10px] border-t border-[var(--color-border-subtle)] bg-[var(--color-neutral-50)]/60 px-2 py-1.5">
+                              <div className="relative flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={editMutation.isPending}
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  onClick={(e) => {
+                                    const listTop = listRef.current?.getBoundingClientRect().top ?? 0;
+                                    const btnTop = e.currentTarget.getBoundingClientRect().top;
+                                    setEditEmojiPlacement(btnTop - listTop < 260 ? "bottom" : "top");
+                                    setShowEditEmojiPicker((v) => !v);
+                                  }}
+                                  title="Chèn emoji"
+                                  aria-label="Chèn emoji"
+                                  className="cw-btn cw-btn-ghost !h-7 !w-7 !p-0"
+                                >
+                                  <Smile size={15} />
+                                </button>
+
+                                {showEditEmojiPicker && (
+                                  <EmojiPickerPopover
+                                    placement={editEmojiPlacement}
+                                    onSelect={insertEditEmoji}
+                                    onClose={() => setShowEditEmojiPicker(false)}
+                                  />
+                                )}
+
+                                <span className="hidden items-center gap-1 text-[11px] text-[var(--color-text-muted)] sm:inline-flex">
+                                  <kbd className="rounded-[4px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-1 py-0.5 font-mono text-[10px] leading-none text-[var(--color-text-secondary)]">
+                                    Esc
+                                  </kbd>
+                                  <span>hủy</span>
+                                  <span className="opacity-50">·</span>
+                                  <kbd className="rounded-[4px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-1 py-0.5 font-mono text-[10px] leading-none text-[var(--color-text-secondary)]">
+                                    Enter
+                                  </kbd>
+                                  <span>lưu</span>
+                                  <span className="hidden opacity-50 md:inline">·</span>
+                                  <kbd className="hidden rounded-[4px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-1 py-0.5 font-mono text-[10px] leading-none text-[var(--color-text-secondary)] md:inline">
+                                    Shift+Enter
+                                  </kbd>
+                                  <span className="hidden md:inline">xuống dòng</span>
+                                </span>
+                              </div>
+
+                              <div className="ml-auto flex items-center gap-1.5">
+                                {editDraft.length > 3000 && (
+                                  <span
+                                    className={`font-mono text-[11px] ${
+                                      editDraft.length >= 3900
+                                        ? "text-[var(--color-danger)]"
+                                        : "text-[var(--color-text-muted)]"
+                                    }`}
+                                  >
+                                    {editDraft.length}/4000
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={editMutation.isPending}
+                                  onClick={cancelEditing}
+                                  className="cw-btn cw-btn-ghost cw-btn--sm !h-7 !px-2.5 !text-[12px]"
+                                >
+                                  Hủy
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!canSaveEdit}
+                                  onClick={() => handleSaveEdit(msg)}
+                                  className="cw-btn cw-btn-primary cw-btn--sm !h-7 !px-3 !text-[12px]"
+                                >
+                                  {editMutation.isPending ? (
+                                    <>
+                                      <Loader2 size={12} className="animate-spin" />
+                                      <span>Đang lưu...</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Check size={13} />
+                                      <span>Lưu</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
                             </div>
                           </div>
                         ) : isDeleted ? (
@@ -564,19 +1049,24 @@ export function ChatPane({
                             <span>Tin nhắn đã bị xóa</span>
                           </p>
                         ) : (
-                          <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.55] text-[var(--color-text-primary)]">
-                            {msg.body}
-                            {msg.editedAt && (
-                              <span className="ml-1.5 text-[11px] text-[var(--color-text-muted)]">
-                                (đã sửa)
-                              </span>
-                            )}
-                          </p>
+                          <>
+                            <MessageMarkdown body={msg.body} edited={Boolean(msg.editedAt)} />
+                            {previewUrl && <LinkPreviewCard url={previewUrl} />}
+                          </>
                         )}
                       </div>
 
                       {!isDeleted && !isEditing && (
                         <div className="absolute -top-3 right-2 hidden items-center gap-0.5 rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-0.5 group-hover:flex">
+                          <button
+                            type="button"
+                            title="Đánh dấu chưa đọc từ đây"
+                            onClick={() => markUnreadMutation.mutate(msg.seq)}
+                            className="cw-btn cw-btn-ghost !h-7 !w-7 !p-0"
+                          >
+                            <Mail size={13} />
+                          </button>
+
                           <button
                             type="button"
                             title="Sao chép"
@@ -590,10 +1080,7 @@ export function ChatPane({
                             <button
                               type="button"
                               title="Chỉnh sửa"
-                              onClick={() => {
-                                setEditingId(msg.id);
-                                setEditDraft(msg.body);
-                              }}
+                              onClick={() => startEditing(msg)}
                               className="cw-btn cw-btn-ghost !h-7 !w-7 !p-0"
                             >
                               <Pencil size={13} />
@@ -650,9 +1137,7 @@ export function ChatPane({
                         </span>
                       )}
                     </div>
-                    <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.55] text-[var(--color-text-primary)]">
-                      {opt.body}
-                    </p>
+                    <MessageMarkdown body={opt.body} />
                   </div>
                 </article>
               ))}
@@ -663,8 +1148,55 @@ export function ChatPane({
         </div>
       </div>
 
+      {!isNearBottom && messages.length > 0 && (
+        <div className="pointer-events-none absolute right-0 bottom-28 left-0 z-20 flex justify-center">
+          <button
+            type="button"
+            onClick={handleJumpToBottom}
+            className="cw-btn cw-btn-secondary cw-btn--sm pointer-events-auto !rounded-full shadow-sm"
+          >
+            <ArrowDown size={14} />
+            <span>Nhảy về tin mới nhất</span>
+          </button>
+        </div>
+      )}
+
       <div className="shrink-0 border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 py-3 sm:px-6">
-        <div className="mx-auto max-w-4xl">
+        <div className="relative mx-auto max-w-4xl">
+          {autocomplete && autocompleteOptions.length > 0 && (
+            <div className="cw-card absolute right-0 bottom-full left-0 z-30 mb-2 max-w-sm overflow-hidden p-1">
+              <div className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                {autocomplete.kind === "@" ? "Nhắc thành viên" : "Chèn liên kết kênh"}
+              </div>
+              <ul>
+                {autocompleteOptions.map((opt, idx) => {
+                  const selected = idx === Math.min(autocompleteIdx, autocompleteOptions.length - 1);
+                  return (
+                    <li key={opt.key}>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applyAutocomplete(opt);
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[13px] transition ${
+                          selected
+                            ? "bg-[var(--color-brand-soft)] font-semibold text-[var(--color-brand-soft-fg)]"
+                            : "text-[var(--color-text-primary)] hover:bg-[var(--color-neutral-100)]"
+                        }`}
+                      >
+                        <span className="truncate">{opt.label}</span>
+                        <span className="truncate font-mono text-[11px] opacity-70">
+                          {opt.sublabel}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
           {activeTyperNames.length > 0 && (
             <div className="mb-1.5 flex items-center gap-1.5 px-1 text-[12px] text-[var(--color-text-muted)]">
               <span className="inline-flex gap-0.5">
@@ -693,21 +1225,37 @@ export function ChatPane({
                 maxLength={4000}
                 value={draft}
                 onChange={(e) => {
-                  handleDraftChange(e.target.value);
+                  handleDraftChange(e.target.value, e.target.selectionStart);
                   e.target.style.height = "auto";
                   e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
                 }}
                 onKeyDown={handleComposerKeyDown}
                 placeholder={
                   channel.kind === "DM"
-                    ? `Nhắn tin cho ${channelLabel}...`
-                    : `Gửi tin nhắn vào #${channelLabel}...`
+                    ? `Nhắn tin cho ${channelLabel}... (hỗ trợ **Markdown**, @mention)`
+                    : `Gửi tin nhắn vào #${channelLabel}... (↑ để sửa tin cuối)`
                 }
                 className="block w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[14px] leading-relaxed text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none"
               />
 
               <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border-subtle)] px-2.5 py-1.5">
-                <div className="flex items-center gap-2 text-[11px] text-[var(--color-text-muted)]">
+                <div className="relative flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker((v) => !v)}
+                    title="Chèn emoji"
+                    className="cw-btn cw-btn-ghost !h-7 !w-7 !p-0"
+                  >
+                    <Smile size={15} />
+                  </button>
+
+                  {showEmojiPicker && (
+                    <EmojiPickerPopover
+                      onSelect={insertEmoji}
+                      onClose={() => setShowEmojiPicker(false)}
+                    />
+                  )}
+
                   <button
                     type="button"
                     onClick={handleSyncLatest}
@@ -717,8 +1265,27 @@ export function ChatPane({
                     <RefreshCw size={13} />
                     <span className="hidden sm:inline">Đồng bộ mới</span>
                   </button>
-                  <span className="hidden md:inline">
-                    Enter để gửi · Shift + Enter xuống dòng
+
+                  {channel.slowmodeSeconds > 0 && (
+                    <span
+                      title={
+                        canModerate
+                          ? "Chế độ chậm (quản trị viên được miễn)"
+                          : `Chế độ chậm: 1 tin / ${formatSlowmode(channel.slowmodeSeconds)}`
+                      }
+                      className="inline-flex items-center gap-1 rounded-[6px] bg-[var(--color-neutral-100)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-text-secondary)]"
+                    >
+                      <Timer size={12} />
+                      <span>
+                        {slowmodeRemainingSec > 0
+                          ? `Chờ ${slowmodeRemainingSec}s`
+                          : formatSlowmode(channel.slowmodeSeconds)}
+                      </span>
+                    </span>
+                  )}
+
+                  <span className="hidden lg:inline">
+                    Enter gửi · Shift+Enter xuống dòng · ↑ sửa tin cuối
                   </span>
                 </div>
 
@@ -730,12 +1297,12 @@ export function ChatPane({
                   )}
                   <button
                     type="button"
-                    disabled={!draft.trim()}
+                    disabled={!draft.trim() || slowmodeRemainingSec > 0}
                     onClick={handleSend}
                     className="cw-btn cw-btn-primary cw-btn--sm !h-8"
                   >
                     <SendHorizontal size={14} />
-                    <span>Gửi</span>
+                    <span>{slowmodeRemainingSec > 0 ? `${slowmodeRemainingSec}s` : "Gửi"}</span>
                   </button>
                 </div>
               </div>

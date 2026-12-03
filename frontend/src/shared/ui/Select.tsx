@@ -1,5 +1,5 @@
 import { Check, ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 export interface SelectOption {
   value: string;
@@ -12,6 +12,8 @@ interface SelectProps {
   options: SelectOption[];
   placeholder?: string;
   size?: "sm" | "md";
+  variant?: "field" | "ghost";
+  icon?: ReactNode;
   className?: string;
   disabled?: boolean;
 }
@@ -22,6 +24,8 @@ export function Select({
   options,
   placeholder = "Chọn...",
   size = "sm",
+  variant = "field",
+  icon,
   className = "",
   disabled = false,
 }: SelectProps) {
@@ -52,6 +56,7 @@ export function Select({
   }, [open]);
 
   const selected = options.find((opt) => opt.value === value);
+  const isGhost = variant === "ghost";
 
   return (
     <div ref={rootRef} className={`relative ${className}`}>
@@ -61,22 +66,29 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`cw-field flex items-center justify-between gap-2 whitespace-nowrap text-left ${
-          size === "sm" ? "cw-field--sm" : ""
-        } ${open ? "border-[var(--color-border-focus)]" : ""} ${
-          disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
-        }`}
+        className={
+          isGhost
+            ? "cw-btn cw-btn-ghost !h-8 !gap-1.5 !px-2.5 !text-[13px] !font-medium justify-between text-left"
+            : `cw-field cw-select-field flex items-center justify-between gap-2 whitespace-nowrap text-left ${
+                size === "sm" ? "cw-field--sm" : ""
+              }`
+        }
       >
+        {icon && <span className="shrink-0">{icon}</span>}
         <span
           className={`min-w-0 flex-1 truncate ${
-            selected ? "text-[var(--color-text-primary)]" : "text-[var(--color-text-muted)]"
+            isGhost
+              ? ""
+              : selected
+                ? "text-[var(--color-text-primary)]"
+                : "text-[var(--color-text-muted)]"
           }`}
         >
           {selected ? selected.label : placeholder}
         </span>
         <ChevronDown
           size={14}
-          className={`shrink-0 text-[var(--color-text-muted)] transition-transform duration-150 ${
+          className={`shrink-0 opacity-75 transition-transform duration-150 ${
             open ? "rotate-180" : ""
           }`}
         />
@@ -85,7 +97,9 @@ export function Select({
       {open && (
         <div
           role="listbox"
-          className="absolute right-0 left-0 z-50 mt-1 max-h-56 overflow-y-auto rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1"
+          className={`absolute z-50 mt-1 max-h-56 overflow-y-auto rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1 ${
+            isGhost ? "right-0 min-w-[192px]" : "right-0 left-0"
+          }`}
         >
           {options.length === 0 ? (
             <div className="px-2.5 py-1.5 text-[12px] text-[var(--color-text-muted)]">
@@ -104,10 +118,8 @@ export function Select({
                     onChange(opt.value);
                     setOpen(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[13px] transition ${
-                    isSelected
-                      ? "bg-[var(--color-neutral-100)] font-semibold text-[var(--color-text-primary)]"
-                      : "font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)]"
+                  className={`cw-menu-item px-2.5 py-1.5 text-[13px] ${
+                    isSelected ? "font-semibold" : "font-medium"
                   }`}
                 >
                   <span className="truncate">{opt.label}</span>

@@ -1,5 +1,6 @@
 import { Client, type IMessage, type StompSubscription } from "@stomp/stompjs";
 import { useSyncExternalStore } from "react";
+import type { PresenceStatus } from "../../features/channel/channelApi";
 import type { ChatMessage } from "../../features/chat/messageApi";
 import { getAccessToken, refreshAccessToken } from "../api/httpClient";
 
@@ -22,6 +23,10 @@ export interface PresenceRealtimeEvent {
   workspaceId: string;
   userId: string;
   online: boolean;
+  status?: PresenceStatus;
+  customEmoji?: string | null;
+  customText?: string | null;
+  customExpiresAt?: string | null;
 }
 
 interface ActiveListener {
@@ -34,6 +39,7 @@ let client: Client | null = null;
 let heartbeatTimer: number | null = null;
 let connectionState: ConnectionState = "disconnected";
 let connectEpoch = 0;
+let idleFlag = false;
 
 const stateListeners = new Set<() => void>();
 const epochListeners = new Set<() => void>();
@@ -209,12 +215,18 @@ export function publishTyping(channelId: string): void {
   });
 }
 
+export function setRealtimeIdle(nextIdle: boolean): void {
+  if (idleFlag === nextIdle) return;
+  idleFlag = nextIdle;
+  publishPresenceHeartbeat();
+}
+
 export function publishPresenceHeartbeat(): void {
   if (!client || !client.connected) return;
   client.publish({
     destination: "/app/presence/heartbeat",
     headers: { "content-type": "application/json" },
-    body: "{}",
+    body: JSON.stringify({ idle: idleFlag }),
   });
 }
 
