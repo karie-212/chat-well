@@ -26,6 +26,8 @@ import vn.chatwell.identity.AuthService.AuthResult;
 public class AuthController {
 
     private static final String REFRESH_COOKIE_NAME = "refresh_token";
+    // shortcut: tracks remember-me in an HttpOnly cookie instead of DB; move to refresh_tokens if cross-device session audit is needed
+    private static final String REMEMBER_COOKIE_NAME = "remember_me";
 
     private final AuthService authService;
     private final AuthProperties properties;
@@ -38,26 +40,25 @@ public class AuthController {
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
         AuthResult result = authService.register(request);
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .header(HttpHeaders.SET_COOKIE, buildRefreshCookie(result.rawRefreshToken(), properties.refreshTokenTtl()).toString())
+        return withAuthCookies(ResponseEntity.status(HttpStatus.CREATED), result.rawRefreshToken(), true)
                 .body(result.response());
     }
 
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
         AuthResult result = authService.login(request);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, buildRefreshCookie(result.rawRefreshToken(), properties.refreshTokenTtl()).toString())
+        return withAuthCookies(ResponseEntity.ok(), result.rawRefreshToken(), request.isRememberMe())
                 .body(result.response());
     }
 
     @PostMapping("/refresh")
     public ResponseEntity<AuthResponse> refresh(
-            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String rawRefreshToken
+            @CookieValue(name = REFRESH_COOKIE_NAME, required = false) String rawRefreshToken,
+            @CookieValue(name = REMEMBER_COOKIE_NAME, required = false) String rememberCookie
     ) {
         AuthResult result = authService.refresh(rawRefreshToken);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, buildRefreshCookie(result.rawRefreshToken(), properties.refreshTokenTtl()).toString())
+        boolean persistent = "1".equals(rememberCookie);
+        return withAuthCookies(ResponseEntity.ok(), result.rawRefreshToken(), persistent)
                 .body(result.response());
     }
 
@@ -67,7 +68,8 @@ public class AuthController {
     ) {
         authService.logout(rawRefreshToken);
         return ResponseEntity.noContent()
-                .header(HttpHeaders.SET_COOKIE, buildRefreshCookie("", Duration.ZERO).toString())
+                .header(HttpHeaders.SET_COOKIE, buildCookie(REFRESH_COOKIE_NAME, "", Duration.ZERO).toString())
+                .header(HttpHeaders.SET_COOKIE, buildCookie(REMEMBER_COOKIE_NAME, "", Duration.ZERO).toString())
                 .build();
     }
 
@@ -76,13 +78,28 @@ public class AuthController {
         return authService.me(UUID.fromString(jwt.getSubject()));
     }
 
-    private ResponseCookie buildRefreshCookie(String value, Duration maxAge) {
-        return ResponseCookie.from(REFRESH_COOKIE_NAME, value)
+    private ResponseEntity.BodyBuilder withAuthCookies(
+            ResponseEntity.BodyBuilder builder, String rawRefreshToken, boolean persistent
+    ) {
+        Duration refreshMaxAge = persistent ? properties.refreshTokenTtl() : null;
+        ResponseCookie refreshCookie = buildCookie(REFRESH_COOKIE_NAME, rawRefreshToken, refreshMaxAge);
+        ResponseCookie rememberCookie = persistent
+                ? buildCookie(REMEMBER_COOKIE_NAME, "1", properties.refreshTokenTtl())
+                : buildCookie(REMEMBER_COOKIE_NAME, "", Duration.ZERO);
+        return builder
+                .header(HttpHeaders.SET_COOKIE, refreshCookie.toString())
+                .header(HttpHeaders.SET_COOKIE, rememberCookie.toString());
+    }
+
+    private ResponseCookie buildCookie(String name, String value, Duration maxAge) {
+        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(name, value)
                 .httpOnly(true)
                 .secure(properties.cookieSecure())
                 .sameSite("Lax")
-                .path("/api/auth")
-                .maxAge(maxAge)
-                .build();
+                .path("/api/auth");
+        if (maxAge != null) {
+            builder.maxAge(maxAge);
+        }
+        return builder.build();
     }
 }

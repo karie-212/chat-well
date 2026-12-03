@@ -1,21 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertCircle,
   Archive,
   ArrowUp,
   AtSign,
   Check,
+  Clock,
   Copy,
   Hash,
   Loader2,
   Lock,
   Pencil,
   RefreshCw,
+  RotateCcw,
   SendHorizontal,
   Trash2,
-  X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ApiError } from "../../shared/api/httpClient";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { getApiErrorMessage } from "../../shared/api/httpClient";
+import { useToast } from "../../shared/ui/Toast";
+import {
+  publishChannelMessage,
+  subscribeChannelEvents,
+} from "../../shared/ws/stompClient";
 import type { ChannelSummary } from "../channel/channelApi";
 import {
   deleteMessage,
@@ -29,7 +36,15 @@ import {
 interface ChatPaneProps {
   channel: ChannelSummary;
   currentUserId: string;
+  currentUserDisplayName: string;
   canModerate: boolean;
+}
+
+interface OptimisticMessage {
+  clientMsgId: string;
+  body: string;
+  createdAt: string;
+  status: "sending" | "failed";
 }
 
 function getInitials(name: string): string {
@@ -79,24 +94,28 @@ function mergeBySeq(existing: ChatMessage[], incoming: ChatMessage[]): ChatMessa
   return Array.from(map.values()).sort((a, b) => a.seq - b.seq);
 }
 
-export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps) {
+export function ChatPane({
+  channel,
+  currentUserId,
+  currentUserDisplayName,
+  canModerate,
+}: ChatPaneProps) {
   const queryClient = useQueryClient();
-  const queryKey = ["messages", channel.id] as const;
+  const toast = useToast();
 
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [draft, setDraft] = useState("");
+  const [optimisticList, setOptimisticList] = useState<OptimisticMessage[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const pendingClientIdRef = useRef<string | null>(null);
 
   const messagesQuery = useQuery({
-    queryKey,
+    queryKey: ["messages", channel.id],
     queryFn: () => fetchMessages(channel.id, { limit: 40 }),
   });
 
@@ -104,38 +123,53 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
   const hasMore = messagesQuery.data?.hasMore ?? false;
   const lastSeq = messages.length > 0 ? messages[messages.length - 1].seq : 0;
 
+  const upsertInCache = useCallback(
+    (incoming: ChatMessage[], nextHasMore?: boolean) => {
+      queryClient.setQueryData<MessagePage>(["messages", channel.id], (prev) => {
+        const merged = mergeBySeq(prev?.items ?? [], incoming);
+        return {
+          items: merged,
+          hasMore: nextHasMore ?? prev?.hasMore ?? false,
+          nextBeforeSeq: merged.length > 0 ? merged[0].seq : null,
+          nextAfterSeq: merged.length > 0 ? merged[merged.length - 1].seq : null,
+        };
+      });
+    },
+    [channel.id, queryClient],
+  );
+
+  // Subscribe to realtime channel events over STOMP (fanned out via Redis Pub/Sub)
   useEffect(() => {
-    if (lastSeq > 0) {
+    return subscribeChannelEvents(channel.id, (event) => {
+      upsertInCache([event.message]);
+      if (event.kind === "CREATED") {
+        setOptimisticList((prev) =>
+          prev.filter((item) => item.clientMsgId !== event.message.clientMsgId),
+        );
+      }
+    });
+  }, [channel.id, upsertInCache]);
+
+  useEffect(() => {
+    if (lastSeq > 0 || optimisticList.length > 0) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [lastSeq]);
+  }, [lastSeq, optimisticList.length]);
 
-  function upsertInCache(incoming: ChatMessage[], nextHasMore?: boolean) {
-    queryClient.setQueryData<MessagePage>(queryKey, (prev) => {
-      const merged = mergeBySeq(prev?.items ?? [], incoming);
-      return {
-        items: merged,
-        hasMore: nextHasMore ?? prev?.hasMore ?? false,
-        nextBeforeSeq: merged.length > 0 ? merged[0].seq : null,
-        nextAfterSeq: merged.length > 0 ? merged[merged.length - 1].seq : null,
-      };
-    });
-  }
-
-  const sendMutation = useMutation({
+  const sendRestMutation = useMutation({
     mutationFn: ({ clientMsgId, body }: { clientMsgId: string; body: string }) =>
       sendMessage(channel.id, { clientMsgId, body }),
     onSuccess: (sent) => {
       upsertInCache([sent]);
-      setDraft("");
-      setError(null);
-      pendingClientIdRef.current = null;
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
-      }
+      setOptimisticList((prev) => prev.filter((item) => item.clientMsgId !== sent.clientMsgId));
     },
-    onError: (err) => {
-      setError(err instanceof ApiError ? err.message : "Gửi tin nhắn thất bại");
+    onError: (err, variables) => {
+      setOptimisticList((prev) =>
+        prev.map((item) =>
+          item.clientMsgId === variables.clientMsgId ? { ...item, status: "failed" } : item,
+        ),
+      );
+      toast.error(getApiErrorMessage(err, "Gửi tin nhắn thất bại"));
     },
   });
 
@@ -145,10 +179,9 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
       upsertInCache([updated]);
       setEditingId(null);
       setEditDraft("");
-      setError(null);
     },
     onError: (err) => {
-      setError(err instanceof ApiError ? err.message : "Sửa tin nhắn thất bại");
+      toast.error(getApiErrorMessage(err, "Sửa tin nhắn thất bại"));
     },
   });
 
@@ -159,10 +192,9 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
       if (editingId === deleted.id) {
         setEditingId(null);
       }
-      setError(null);
     },
     onError: (err) => {
-      setError(err instanceof ApiError ? err.message : "Xóa tin nhắn thất bại");
+      toast.error(getApiErrorMessage(err, "Xóa tin nhắn thất bại"));
     },
   });
 
@@ -182,7 +214,7 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
         }
       });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Không thể tải tin nhắn cũ");
+      toast.error(getApiErrorMessage(err, "Không thể tải tin nhắn cũ"));
     } finally {
       setLoadingOlder(false);
     }
@@ -199,17 +231,53 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
         upsertInCache(page.items);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Không thể làm mới tin nhắn");
+      toast.error(getApiErrorMessage(err, "Không thể làm mới tin nhắn"));
     }
+  }
+
+  function dispatchMessage(clientMsgId: string, body: string) {
+    const sentOverWs = publishChannelMessage(channel.id, { clientMsgId, body });
+    if (!sentOverWs) {
+      sendRestMutation.mutate({ clientMsgId, body });
+      return;
+    }
+
+    // Safety fallback: if STOMP confirmation doesn't arrive within 4s, replay idempotently over REST
+    window.setTimeout(() => {
+      setOptimisticList((prev) => {
+        const stillPending = prev.some(
+          (item) => item.clientMsgId === clientMsgId && item.status === "sending",
+        );
+        if (stillPending) {
+          sendRestMutation.mutate({ clientMsgId, body });
+        }
+        return prev;
+      });
+    }, 4000);
   }
 
   function handleSend() {
     const trimmed = draft.trim();
-    if (!trimmed || sendMutation.isPending || channel.archivedAt) return;
-    if (!pendingClientIdRef.current) {
-      pendingClientIdRef.current = crypto.randomUUID();
+    if (!trimmed || channel.archivedAt) return;
+
+    const clientMsgId = crypto.randomUUID();
+    setOptimisticList((prev) => [
+      ...prev,
+      { clientMsgId, body: trimmed, createdAt: new Date().toISOString(), status: "sending" },
+    ]);
+    setDraft("");
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
     }
-    sendMutation.mutate({ clientMsgId: pendingClientIdRef.current, body: trimmed });
+
+    dispatchMessage(clientMsgId, trimmed);
+  }
+
+  function handleRetryOptimistic(item: OptimisticMessage) {
+    setOptimisticList((prev) =>
+      prev.map((m) => (m.clientMsgId === item.clientMsgId ? { ...m, status: "sending" } : m)),
+    );
+    dispatchMessage(item.clientMsgId, item.body);
   }
 
   function handleComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -230,19 +298,6 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-bg-page)]">
-      {error && (
-        <div className="mx-5 mt-3 flex items-center justify-between gap-3 rounded-[8px] border border-[var(--color-danger-soft-border)] bg-[var(--color-danger-soft-bg)] px-3.5 py-2 text-[13px] text-[var(--color-danger-soft-fg)]">
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => setError(null)}
-            className="rounded p-0.5 hover:bg-black/5"
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
-
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
         <div className="mx-auto flex max-w-4xl flex-col">
           {hasMore ? (
@@ -278,7 +333,7 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
               <p className="mt-1 text-[13px] text-[var(--color-text-muted)]">
                 {channel.kind === "DM"
                   ? `Đây là khởi đầu cuộc trò chuyện trực tiếp giữa bạn và ${channelLabel}.`
-                  : `Đây là khởi đầu của kênh ${channelLabel}. Mọi tin nhắn được sắp xếp chính xác theo số thứ tự seq.`}
+                  : `Đây là khởi đầu của kênh ${channelLabel}. Tin nhắn được đồng bộ realtime theo số thứ tự seq.`}
               </p>
             </div>
           )}
@@ -288,7 +343,7 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
               <Loader2 size={16} className="animate-spin" />
               <span>Đang tải lịch sử tin nhắn...</span>
             </div>
-          ) : messages.length === 0 ? (
+          ) : messages.length === 0 && optimisticList.length === 0 ? (
             <div className="cw-card flex flex-col items-center justify-center px-6 py-10 text-center">
               <p className="text-[14px] font-medium text-[var(--color-text-secondary)]">
                 Chưa có tin nhắn nào trong kênh này
@@ -452,6 +507,46 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
                   </div>
                 );
               })}
+
+              {optimisticList.map((opt) => (
+                <article
+                  key={opt.clientMsgId}
+                  className="mt-2 flex gap-3 rounded-[8px] px-2.5 pt-2 pb-1.5 opacity-75"
+                >
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-avatar-bg)] text-[12px] font-bold text-[var(--color-avatar-fg)]">
+                    {getInitials(currentUserDisplayName)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-0.5 flex items-center gap-2">
+                      <span className="text-[14px] font-semibold text-[var(--color-text-primary)]">
+                        {currentUserDisplayName}
+                      </span>
+                      {opt.status === "sending" ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
+                          <Clock size={11} />
+                          <span>Đang gửi...</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--color-danger-soft-fg)]">
+                          <AlertCircle size={11} />
+                          <span>Gửi lỗi</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRetryOptimistic(opt)}
+                            className="ml-1 inline-flex items-center gap-1 underline"
+                          >
+                            <RotateCcw size={11} />
+                            <span>Thử lại</span>
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                    <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.55] text-[var(--color-text-primary)]">
+                      {opt.body}
+                    </p>
+                  </div>
+                </article>
+              ))}
             </div>
           )}
 
@@ -475,7 +570,6 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
                 value={draft}
                 onChange={(e) => {
                   setDraft(e.target.value);
-                  pendingClientIdRef.current = null;
                   e.target.style.height = "auto";
                   e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
                 }}
@@ -512,15 +606,11 @@ export function ChatPane({ channel, currentUserId, canModerate }: ChatPaneProps)
                   )}
                   <button
                     type="button"
-                    disabled={!draft.trim() || sendMutation.isPending}
+                    disabled={!draft.trim()}
                     onClick={handleSend}
                     className="cw-btn cw-btn-primary cw-btn--sm !h-8"
                   >
-                    {sendMutation.isPending ? (
-                      <Loader2 size={14} className="animate-spin" />
-                    ) : (
-                      <SendHorizontal size={14} />
-                    )}
+                    <SendHorizontal size={14} />
                     <span>Gửi</span>
                   </button>
                 </div>

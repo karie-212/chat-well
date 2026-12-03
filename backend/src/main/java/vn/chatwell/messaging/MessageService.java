@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -38,19 +39,22 @@ public class MessageService {
     private final ChannelAccessGuard channelAccessGuard;
     private final WorkspaceMemberRepository workspaceMemberRepository;
     private final UserRepository userRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     public MessageService(
             MessageRepository messageRepository,
             ChannelRepository channelRepository,
             ChannelAccessGuard channelAccessGuard,
             WorkspaceMemberRepository workspaceMemberRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.messageRepository = messageRepository;
         this.channelRepository = channelRepository;
         this.channelAccessGuard = channelAccessGuard;
         this.workspaceMemberRepository = workspaceMemberRepository;
         this.userRepository = userRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -92,7 +96,9 @@ public class MessageService {
                 clientMsgId
         ));
 
-        return new SendResult(toResponse(saved, resolveDisplayName(senderId)), true);
+        MessageResponse response = toResponse(saved, resolveDisplayName(senderId));
+        eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.CREATED, channelId, response));
+        return new SendResult(response, true);
     }
 
     @Transactional(readOnly = true)
@@ -176,7 +182,9 @@ public class MessageService {
 
         message.edit(trimmed, Instant.now());
         Message saved = messageRepository.saveAndFlush(message);
-        return toResponse(saved, resolveDisplayName(saved.getSenderId()));
+        MessageResponse response = toResponse(saved, resolveDisplayName(saved.getSenderId()));
+        eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.EDITED, saved.getChannelId(), response));
+        return response;
     }
 
     @Transactional
@@ -197,12 +205,17 @@ public class MessageService {
             throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Bạn không có quyền xóa tin nhắn này");
         }
 
-        if (message.getDeletedAt() == null) {
+        boolean newlyDeleted = message.getDeletedAt() == null;
+        if (newlyDeleted) {
             message.softDelete(Instant.now());
             message = messageRepository.saveAndFlush(message);
         }
 
-        return toResponse(message, resolveDisplayName(message.getSenderId()));
+        MessageResponse response = toResponse(message, resolveDisplayName(message.getSenderId()));
+        if (newlyDeleted) {
+            eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.DELETED, message.getChannelId(), response));
+        }
+        return response;
     }
 
     private String resolveDisplayName(UUID userId) {

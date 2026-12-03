@@ -199,10 +199,81 @@ class AuthIntegrationTest {
         mockMvc.perform(post("/api/auth/logout")
                         .cookie(refreshCookie))
                 .andExpect(status().isNoContent())
-                .andExpect(cookie().maxAge("refresh_token", 0));
+                .andExpect(cookie().maxAge("refresh_token", 0))
+                .andExpect(cookie().maxAge("remember_me", 0));
 
         mockMvc.perform(post("/api/auth/refresh")
                         .cookie(refreshCookie))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void loginRememberMeControlsPersistentVsSessionCookiesAcrossRefresh() throws Exception {
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "frank@example.com",
+                                  "password": "password123",
+                                  "displayName": "Frank"
+                                }
+                                """))
+                .andExpect(status().isCreated());
+
+        // rememberMe = false -> session cookie (maxAge = -1) and clears remember_me
+        MvcResult sessionLogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "frank@example.com",
+                                  "password": "password123",
+                                  "rememberMe": false
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(cookie().maxAge("refresh_token", -1))
+                .andExpect(cookie().maxAge("remember_me", 0))
+                .andReturn();
+
+        Cookie sessionRefreshCookie = sessionLogin.getResponse().getCookie("refresh_token");
+        assertThat(sessionRefreshCookie).isNotNull();
+
+        mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(sessionRefreshCookie))
+                .andExpect(status().isOk())
+                .andExpect(cookie().maxAge("refresh_token", -1))
+                .andExpect(cookie().maxAge("remember_me", 0));
+
+        // rememberMe = true -> persistent cookies (maxAge > 0), preserved on refresh
+        MvcResult persistentLogin = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "email": "frank@example.com",
+                                  "password": "password123",
+                                  "rememberMe": true
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(cookie().value("remember_me", "1"))
+                .andExpect(cookie().httpOnly("remember_me", true))
+                .andReturn();
+
+        Cookie persistentRefreshCookie = persistentLogin.getResponse().getCookie("refresh_token");
+        Cookie rememberCookie = persistentLogin.getResponse().getCookie("remember_me");
+        assertThat(persistentRefreshCookie).isNotNull();
+        assertThat(persistentRefreshCookie.getMaxAge()).isGreaterThan(0);
+        assertThat(rememberCookie).isNotNull();
+        assertThat(rememberCookie.getMaxAge()).isGreaterThan(0);
+
+        MvcResult persistentRefresh = mockMvc.perform(post("/api/auth/refresh")
+                        .cookie(persistentRefreshCookie, rememberCookie))
+                .andExpect(status().isOk())
+                .andExpect(cookie().value("remember_me", "1"))
+                .andReturn();
+
+        Cookie rotatedRefreshCookie = persistentRefresh.getResponse().getCookie("refresh_token");
+        assertThat(rotatedRefreshCookie).isNotNull();
+        assertThat(rotatedRefreshCookie.getMaxAge()).isGreaterThan(0);
     }
 }

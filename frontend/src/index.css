@@ -136,6 +136,11 @@
   textarea:focus-visible {
     outline: none;
   }
+
+  input[type="password"]::-ms-reveal,
+  input[type="password"]::-ms-clear {
+    display: none;
+  }
 }
 
 @layer components {
@@ -258,6 +263,16 @@
     outline: none;
   }
 
+  .cw-field--error,
+  .cw-field--error:hover:not(:disabled),
+  .cw-field--error:focus {
+    border-color: var(--color-danger);
+  }
+
+  .cw-toast-enter {
+    animation: cw-toast-in 160ms ease-out;
+  }
+
   .cw-card {
     background-color: var(--color-bg-surface);
     border: 1px solid var(--color-border-default);
@@ -288,5 +303,16 @@
   .cw-badge-warn {
     background-color: var(--color-warn-soft-bg);
     color: var(--color-warn-soft-fg);
+  }
+}
+
+@keyframes cw-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
