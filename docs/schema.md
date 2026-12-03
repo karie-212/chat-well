@@ -1,4 +1,4 @@
-# Schema chốt (22 bảng, PostgreSQL 16)
+# Schema chốt (27 bảng, PostgreSQL 16)
 
 Đây là nguồn sự thật của database. Khi code hay prompt mâu thuẫn với file này, file này thắng. Đổi schema = thêm migration Flyway mới và cập nhật file này.
 
@@ -10,8 +10,11 @@
 - Tìm kiếm dùng cấu hình `simple` + `unaccent` (tiếng Việt không có stemmer).
 
 ## Danh tính
-**users**: id, email, password_hash (NULL chỉ khi BOT), display_name (1 đến 50 ký tự), status (ACTIVE, LOCKED), system_role (USER, ADMIN, BOT), created_at, deleted_at.
-- `UNIQUE (lower(email))`. `CHECK (system_role = 'BOT' OR password_hash IS NOT NULL)`.
+**users**: id, email, password_hash (NULL khi BOT hoặc tài khoản chỉ đăng nhập OAuth2), display_name (1 đến 50 ký tự), avatar_file_id (NULL hoặc FK → `files(id) ON DELETE SET NULL`, thêm ở V6), status (ACTIVE, LOCKED), system_role (USER, ADMIN, BOT), created_at, deleted_at.
+- `UNIQUE (lower(email))`. Ban đầu ở V1 có `CHECK (system_role = 'BOT' OR password_hash IS NOT NULL)`; từ V10 (OAuth2) nới lỏng để user đăng nhập Google/GitHub có thể không đặt mật khẩu (ứng dụng đảm bảo user không phải BOT có mật khẩu hoặc ít nhất 1 bản ghi `oauth_accounts`).
+
+**oauth_accounts** *(thêm ở V10)*: id, user_id (FK → `users(id) ON DELETE RESTRICT`), provider (GOOGLE, GITHUB), provider_user_id, email, created_at.
+- `UNIQUE (provider, provider_user_id)`, `UNIQUE (user_id, provider)`. Index `(user_id)`.
 
 **refresh_tokens**: id, user_id, token_hash UNIQUE, family_id, expires_at, used_at (đã xoay), revoked_at (bị thu hồi), created_at.
 - Index `(user_id)`, `(family_id)`. Token có `used_at` mà bị dùng lại thì thu hồi cả `family_id`.
@@ -68,8 +71,8 @@
 **message_files**: PK (message_id, file_id). FK message `CASCADE`, FK file `RESTRICT`.
 
 ## Thông báo
-**notifications**: id, user_id, kind (MENTION, REPLY, DM, INVITE), message_id, read_at, created_at.
-- `UNIQUE (user_id, message_id, kind)` để job outbox chạy lại không tạo trùng.
+**notifications**: id, user_id, kind (MENTION, REPLY, DM, INVITE, POST_COMMENT, POST_LIKE), message_id (nullable khi thông báo từ bài viết), post_id (nullable, thêm ở V11), read_at, created_at.
+- Partial unique index `(user_id, message_id, kind) WHERE message_id IS NOT NULL` và `(user_id, post_id, kind) WHERE post_id IS NOT NULL` để job outbox chạy lại không tạo trùng.
 - Index `(user_id, created_at DESC)`; partial index `(user_id, created_at DESC) WHERE read_at IS NULL`.
 
 **push_subscriptions**: id, user_id, endpoint UNIQUE, p256dh, auth, created_at.
@@ -89,6 +92,18 @@
 
 **audit_logs**: id (bigint identity), workspace_id, actor_id, action, target_type, target_id, metadata jsonb, created_at.
 - Trigger chặn `UPDATE` và `DELETE`. Index `(workspace_id, created_at DESC)`.
+
+## Đăng bài & Bảng tin cộng đồng *(thêm ở V11)*
+**posts**: id, workspace_id (FK → `workspaces(id) ON DELETE RESTRICT`), channel_id (nullable, FK kép `(workspace_id, channel_id)` → `channels(workspace_id, id)` nếu gắn vào kênh cụ thể), author_id (FK → `users(id) ON DELETE RESTRICT`), title (1 đến 200 ký tự), body (1 đến 20000 ký tự, Markdown), pinned (boolean mặc định false), status (PUBLISHED, ARCHIVED), created_at, updated_at, deleted_at, search_vector.
+- Index `(workspace_id, pinned DESC, created_at DESC) WHERE deleted_at IS NULL`; index GIN `(search_vector)`.
+- Trigger cập nhật `search_vector` từ `title` + `body` bằng `simple` + `unaccent`; khi `deleted_at` được đặt thì xóa `search_vector = NULL`.
+
+**post_files**: PK (post_id, file_id). FK post `ON DELETE CASCADE`, FK file `ON DELETE RESTRICT`.
+
+**post_comments**: id, post_id (FK → `posts(id) ON DELETE CASCADE`), author_id (FK → `users(id) ON DELETE RESTRICT`), parent_id (nullable, FK `(post_id, parent_id)` → `post_comments(post_id, id)` để đảm bảo reply cùng bài viết), body (1 đến 4000 ký tự), created_at, updated_at, deleted_at.
+- `UNIQUE (post_id, id)`. `CHECK (parent_id IS NULL OR parent_id <> id)`. Index `(post_id, created_at ASC)`.
+
+**post_likes**: PK (post_id, user_id), created_at. FK post `ON DELETE CASCADE`, FK user `ON DELETE RESTRICT`. Index `(post_id)`.
 
 ## Gán seq cho tin nhắn
 Trong một transaction: `UPDATE channels SET last_seq = last_seq + 1 WHERE id = ? RETURNING last_seq`, rồi `INSERT` tin với `seq` đó. Khóa dòng của `channels` tuần tự hóa người gửi trong cùng kênh, nên không bao giờ trùng hoặc hụt `seq`. Đánh đổi: kênh rất đông người gửi sẽ tranh nhau khóa này (đo ở phase cuối).

@@ -1,6 +1,16 @@
 # Chat-Well
 
-Ứng dụng chat nhóm realtime đa workspace, được xây dựng theo kiến trúc **Modular Monolith** với trọng tâm vào độ tin cậy của dữ liệu (thứ tự tin nhắn, idempotency, chống race condition, và đồng bộ không mất tin khi rớt mạng).
+Nền tảng **Chat nhóm Realtime & Cộng đồng Đăng bài đa Workspace**, được xây dựng theo kiến trúc **Modular Monolith** với trọng tâm vào độ tin cậy của dữ liệu (thứ tự tin nhắn theo `seq`, idempotency, chống race condition, đồng bộ không mất tin khi rớt mạng và tìm kiếm toàn văn tiếng Việt).
+
+## Đọc nhanh tài liệu dự án
+
+| Tài liệu | Nội dung |
+|---|---|
+| [docs/spec.md](docs/spec.md) | Đặc tả sản phẩm, ma trận phân quyền, danh mục REST API & STOMP WebSocket |
+| [docs/architecture.md](docs/architecture.md) | Kiến trúc hệ thống (Modular Monolith, PostgreSQL/Redis/MinIO, bảo mật, đa node) |
+| [docs/flows.md](docs/flows.md) | 7 luồng nghiệp vụ & kỹ thuật cốt lõi minh họa bằng sơ đồ Mermaid |
+| [docs/schema.md](docs/schema.md) | Nguồn sự thật cơ sở dữ liệu (27 bảng PostgreSQL 16) |
+| [docs/roadmap.md](docs/roadmap.md) | Lộ trình phát triển chi tiết 15 phase (Phase 0 → 14) |
 
 ## Công nghệ sử dụng
 
@@ -11,8 +21,8 @@
 
 ## Các nguyên tắc kỹ thuật cốt lõi
 
-* **Schema là nguồn sự thật ([docs/schema.md](docs/schema.md)):** 22 bảng PostgreSQL 16 quản lý hoàn toàn bằng Flyway (`ddl-auto=validate`), không xóa cứng `users`, `workspaces`, `messages`.
-* **Xác thực an toàn:** JWT Access Token ngắn hạn giữ trong bộ nhớ client; Refresh Token lưu cookie `httpOnly` (`SameSite=Lax`), chỉ lưu `SHA-256` hash trong DB, xoay vòng theo `family_id` và tự động thu hồi cả family khi phát hiện dùng lại.
+* **Schema là nguồn sự thật ([docs/schema.md](docs/schema.md)):** 27 bảng PostgreSQL 16 quản lý hoàn toàn bằng Flyway (`ddl-auto=validate`), không xóa cứng `users`, `workspaces`, `messages`, `posts`.
+* **Xác thực an toàn:** JWT Access Token ngắn hạn giữ trong bộ nhớ client; Refresh Token lưu cookie `httpOnly` (`SameSite=Lax`), chỉ lưu `SHA-256` hash trong DB, xoay vòng theo `family_id` và tự động thu hồi cả family khi phát hiện dùng lại; hỗ trợ Google/GitHub OAuth2.
 * **Chống Race Condition ở tầng DB:** Lời mời tăng `used_count` bằng `UPDATE ... WHERE used_count < max_uses`; tin nhắn gán `seq` tăng nguyên tử theo kênh thay vì dựa vào đồng hồ.
 * **Idempotency & Realtime an toàn:** Gửi tin idempotent theo `client_msg_id`; chỉ phát sự kiện STOMP/Redis Pub/Sub sau khi transaction commit; thông báo & Web Push đi qua Transactional Outbox (`FOR UPDATE SKIP LOCKED`).
 * **Chuẩn lỗi thống nhất:** Toàn bộ lỗi REST và Security trả về định dạng RFC 7807 `ProblemDetail` (`application/problem+json`), không lộ stacktrace hay thông tin nội bộ.
@@ -27,7 +37,8 @@ chat-well/
 │   │   ├── workspace/      # Workspace, phân quyền OWNER/ADMIN/MEMBER, lời mời nguyên tử
 │   │   ├── channel/        # Kênh PUBLIC/PRIVATE/DM, kiểm tra quyền dùng chung
 │   │   ├── messaging/      # Gửi tin theo seq, STOMP realtime, thread, tìm kiếm
-│   │   ├── file/           # Presigned URL MinIO, xác minh SHA-256
+│   │   ├── post/           # Bảng tin/Forum cộng đồng (bài viết, bình luận, like)
+│   │   ├── file/           # Presigned URL MinIO, xác minh SHA-256, avatar
 │   │   ├── notification/   # Transactional outbox, thông báo, Web Push
 │   │   ├── moderation/     # Webhook BOT, report, block, audit log append-only
 │   │   └── shared/         # DomainException, GlobalExceptionHandler (ProblemDetail)
@@ -37,8 +48,11 @@ chat-well/
 │       ├── features/       # UI chia theo nghiệp vụ (auth, workspace, channel, chat, ...)
 │       └── shared/         # httpClient (auto-refresh), queryClient, ws client
 ├── docs/
-│   ├── schema.md           # Thiết kế 22 bảng PostgreSQL 16
-│   ├── roadmap.md          # Lộ trình phát triển 13 phase
+│   ├── spec.md             # Đặc tả sản phẩm, phân quyền & danh mục API
+│   ├── architecture.md     # Kiến trúc hệ thống & quyết định kỹ thuật
+│   ├── flows.md            # Sơ đồ các luồng nghiệp vụ cốt lõi
+│   ├── schema.md           # Thiết kế 27 bảng PostgreSQL 16
+│   ├── roadmap.md          # Lộ trình phát triển 15 phase
 │   └── learn/              # Ghi chú kiến trúc & câu hỏi tự kiểm tra sau mỗi phase
 ├── k6/                     # Kịch bản đo tải
 └── docker-compose.yml      # PostgreSQL 16, Redis 7, MinIO
@@ -98,5 +112,7 @@ npm run build
 | 1 | Danh tính (`V1`, JWT, xoay refresh token theo `family_id`) | Hoàn thành | [phase-1.md](docs/learn/phase-1.md) |
 | 2 | Workspace (`V2`, phân quyền, lời mời nguyên tử) | Hoàn thành | [phase-2.md](docs/learn/phase-2.md) |
 | 3 | Kênh chat (`V3`, `PUBLIC`/`PRIVATE`/`DM`, `ChannelAccessGuard`) | Tiếp theo | — |
-| 4–6 | Gửi tin theo `seq`, Realtime STOMP + Redis Pub/Sub, đồng bộ sau nối lại | Chưa làm | — |
-| 7–12 | Thread, File MinIO, Outbox & Web Push, Search, Moderation, Load test k6 | Chưa làm | — |
+| 4–6 | Gửi tin theo `seq`, Realtime STOMP + Redis Pub/Sub, đồng bộ sau nối lại & Presence | Chưa làm | — |
+| 7–11 | Thread, File/Avatar MinIO, Outbox & Web Push, Search tiếng Việt, Moderation | Chưa làm | — |
+| 12–13 | Đăng nhập Google/GitHub OAuth2, Nền tảng Đăng bài (Posts/Forum) | Chưa làm | — |
+| 14 | Đo tải k6, Rate Limit Redis, Observability, chạy đa node sau Load Balancer | Chưa làm | — |

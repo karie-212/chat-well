@@ -1,6 +1,6 @@
 # Lộ trình Chat-Well
 
-13 phase, mỗi phase một phiên. Phase sau chỉ dựa vào phase trước; hết mỗi phase app chạy được. Backend trước, frontend của phase đó ngay sau, để luôn nhìn thấy kết quả.
+15 phase, mỗi phase một phiên. Phase sau chỉ dựa vào phase trước; hết mỗi phase app chạy được. Backend trước, frontend của phase đó ngay sau, để luôn nhìn thấy kết quả.
 
 ## Nhịp làm mỗi phase
 1. Trình bày kế hoạch chi tiết (file, thứ tự, vì sao), chờ duyệt.
@@ -32,10 +32,12 @@
 | V3 | `channels`, `channel_members` |
 | V4 | `messages` + trigger `search_vector` |
 | V5 | `reactions`, `mentions`, `pins`, `bookmarks` |
-| V6 | `files`, `message_files` |
+| V6 | `files`, `message_files`, cột `users.avatar_file_id` |
 | V7 | `outbox_events`, `notifications`, `push_subscriptions` |
 | V8 | `scheduled_messages` |
 | V9 | `webhooks`, `reports`, `user_blocks`, `audit_logs` + trigger chặn sửa/xóa |
+| V10 | `oauth_accounts` + điều chỉnh ràng buộc `users.password_hash` cho Social Login |
+| V11 | `posts`, `post_files`, `post_comments`, `post_likes` + trigger `search_vector` + mở rộng `notifications` |
 
 ## Các phase
 
@@ -47,21 +49,24 @@
 | 3 | Kênh | V3. PUBLIC/PRIVATE/DM, `dm_key`, tham gia/rời, "kênh của tôi". Một chỗ kiểm tra quyền dùng chung | FK kép, partial unique index | — |
 | 4 | Gửi tin (REST) | V4. Gán `seq`, idempotent theo `client_msg_id`, lịch sử phân trang theo `seq`, sửa, xóa mềm | Row lock, isolation, idempotency key, keyset pagination | **Gửi tin**; test 50 luồng gửi đồng thời không trùng, không hụt `seq` |
 | 5 | Realtime | STOMP, xác thực ở CONNECT, kiểm quyền SUBSCRIBE/SEND, phát sau commit, fan-out qua Redis pub/sub, client ws, optimistic UI | STOMP frame, `@TransactionalEventListener(AFTER_COMMIT)`, pub/sub | **Fan-out** |
-| 6 | Đồng bộ và trạng thái đọc | Phát hiện hụt `seq` sau nối lại và tải bù, `last_read_seq`, số chưa đọc, typing (Redis TTL, không lưu DB) | At-least-once, khử trùng phía client, `LEAST/GREATEST` | **Đồng bộ sau nối lại** |
+| 6 | Đồng bộ, trạng thái đọc & Presence | Phát hiện hụt `seq` sau nối lại và tải bù, `last_read_seq`, số chưa đọc, typing & Online/Offline Presence (Redis TTL, không lưu DB) | At-least-once, khử trùng phía client, `LEAST/GREATEST`, Redis heartbeat | **Đồng bộ sau nối lại** |
 | 7 | Thread và tương tác | V5. Trả lời thread, reaction, mention (chỉ thành viên kênh), pin, bookmark. UI thread | FK cùng kênh, CASCADE và RESTRICT | — |
-| 8 | File | V6. Presigned URL lên MinIO, PENDING→READY sau xác minh sha256, job dọn file mồ côi | Presigned URL, upload hai bước | — |
+| 8 | File và Avatar | V6. Presigned URL lên MinIO, PENDING→READY sau xác minh sha256, job dọn file mồ côi, cập nhật hồ sơ & avatar | Presigned URL, upload hai bước | — |
 | 9 | Outbox và thông báo | V7. Ghi outbox cùng transaction, worker `SKIP LOCKED`, thông báo idempotent, Web Push | Transactional outbox, `FOR UPDATE SKIP LOCKED`, retry | **Outbox** |
 | 10 | Tìm kiếm và hẹn giờ | Tìm toàn văn tiếng Việt (`simple` + `unaccent`) lọc theo quyền. V8 tin hẹn giờ dùng `id` làm `client_msg_id` | tsvector/GIN, hàm IMMUTABLE bọc `unaccent`, job chạy lại an toàn | — |
 | 11 | Kiểm duyệt và tích hợp | V9. Webhook với user BOT, report, chặn người dùng, audit log append-only. Trang admin | Append-only bằng trigger, chỉ lưu hash của token | — |
-| 12 | Đo tải và hoàn thiện | k6 đo tranh khóa `seq`, rate limit, metric/log (không log nội dung), Dockerfile, 2 instance sau load balancer | Đo trước khi tối ưu, Micrometer, rate limit bằng Redis | — |
+| 12 | Đăng nhập xã hội (OAuth2) | V10. Login Google / GitHub bằng OAuth2 Authorization Code, liên kết tài khoản vào `oauth_accounts`, phát JWT + Refresh Cookie cùng chuẩn hiện có | OAuth2 Authorization Code, `state`/PKCE, account linking | — |
+| 13 | Nền tảng đăng bài (Posts / Forum) | V11. Bảng tin cộng đồng theo workspace: đăng bài Markdown + đính kèm ảnh MinIO, bình luận phân cấp, like, ghim bài, tìm kiếm tiếng Việt & thông báo qua Outbox | Keyset pagination bài viết, tìm kiếm kết hợp `title` + `body`, dùng lại Outbox & MinIO | — |
+| 14 | Đo tải và hoàn thiện | k6 đo tranh khóa `seq`, rate limit, metric/log (không log nội dung), Dockerfile, 2 instance sau load balancer | Đo trước khi tối ưu, Micrometer, rate limit bằng Redis | — |
 
-Mốc: hết phase 6 là app chat dùng được (đăng nhập, kênh, realtime, không mất tin khi rớt mạng). Phase 7 đến 11 là tính năng bao quanh lõi.
+Mốc: hết phase 6 là app chat realtime dùng được (đăng nhập, kênh, realtime, online/offline, không mất tin khi rớt mạng). Phase 7 đến 13 mở rộng thành nền tảng cộng tác đầy đủ (Thread, File/Avatar, Outbox/Push, Search, Moderation, Google OAuth2, Bảng tin Đăng bài). Phase 14 tối ưu & đóng gói production.
 
 ## Thư viện thêm theo phase
-- Phase 1: Spring Security, JWT (`spring-boot-starter-oauth2-resource-server` hoặc `nimbus-jose-jwt`), React Router.
+- Phase 1: Spring Security, JWT (`spring-boot-starter-oauth2-resource-server`), React Router.
 - Phase 5: `@stomp/stompjs`.
 - Phase 8: MinIO SDK.
 - Phase 9: `web-push`.
+- Phase 12: `spring-boot-starter-oauth2-client`.
 
 ## Quyết định mặc định
 - Gửi tin qua REST trước (phase 4), STOMP SEND gọi cùng logic ở phase 5: nghiệp vụ không phụ thuộc kênh truyền.
