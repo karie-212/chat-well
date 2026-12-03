@@ -125,7 +125,6 @@ export function WorkspaceShell() {
 
   return (
     <div className="flex min-h-screen bg-slate-950 text-slate-100">
-      {/* Workspace Switcher Rail */}
       <aside className="flex w-16 flex-col items-center gap-3 border-r border-slate-800 bg-slate-900 py-4">
         {workspaces.map((ws) => {
           const isActive = ws.id === activeId;
@@ -171,7 +170,6 @@ export function WorkspaceShell() {
         </div>
       </aside>
 
-      {/* Main content */}
       <main className="flex-1 p-6">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
           <div>
@@ -252,7 +250,6 @@ export function WorkspaceShell() {
 
         {activeWorkspace && (
           <div className="mt-6 grid gap-6 lg:grid-cols-2">
-            {/* Members */}
             <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
               <h2 className="font-semibold">Thành viên ({membersQuery.data?.length ?? 0})</h2>
               <ul className="mt-3 divide-y divide-slate-800">
@@ -286,7 +283,6 @@ export function WorkspaceShell() {
               </ul>
             </section>
 
-            {/* Invites */}
             {canManageInvites && (
               <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
                 <h2 className="font-semibold">Lời mời tham gia</h2>
