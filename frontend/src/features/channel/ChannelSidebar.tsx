@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AtSign, Hash, Lock, Plus, Settings, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { ApiError } from "../../shared/api/httpClient";
+import { getApiErrorMessage } from "../../shared/api/httpClient";
 import { Select } from "../../shared/ui/Select";
+import { useToast } from "../../shared/ui/Toast";
 import type { MemberSummary } from "../workspace/workspaceApi";
 import {
   createChannel,
@@ -19,7 +20,6 @@ interface ChannelSidebarProps {
   members: MemberSummary[];
   activeChannelId: string | null;
   onSelectChannel: (channelId: string | null) => void;
-  onError: (message: string | null) => void;
 }
 
 export function ChannelSidebar({
@@ -30,9 +30,9 @@ export function ChannelSidebar({
   members,
   activeChannelId,
   onSelectChannel,
-  onError,
 }: ChannelSidebarProps) {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"PUBLIC" | "PRIVATE">("PUBLIC");
@@ -43,30 +43,27 @@ export function ChannelSidebar({
       queryClient.invalidateQueries({ queryKey: ["channels", workspaceId] });
       setName("");
       setShowCreateForm(false);
-      onError(null);
       onSelectChannel(created.id);
     },
-    onError: (err) => onError(err instanceof ApiError ? err.message : "Tạo kênh thất bại"),
+    onError: (err) => toast.error(getApiErrorMessage(err, "Tạo kênh thất bại")),
   });
 
   const joinMutation = useMutation({
     mutationFn: joinChannel,
     onSuccess: (joined) => {
       queryClient.invalidateQueries({ queryKey: ["channels", workspaceId] });
-      onError(null);
       onSelectChannel(joined.id);
     },
-    onError: (err) => onError(err instanceof ApiError ? err.message : "Tham gia kênh thất bại"),
+    onError: (err) => toast.error(getApiErrorMessage(err, "Tham gia kênh thất bại")),
   });
 
   const dmMutation = useMutation({
     mutationFn: (targetUserId: string) => openDm(workspaceId, targetUserId),
     onSuccess: (dm) => {
       queryClient.invalidateQueries({ queryKey: ["channels", workspaceId] });
-      onError(null);
       onSelectChannel(dm.id);
     },
-    onError: (err) => onError(err instanceof ApiError ? err.message : "Mở DM thất bại"),
+    onError: (err) => toast.error(getApiErrorMessage(err, "Mở DM thất bại")),
   });
 
   const myChannels = channels.filter((c) => c.kind !== "DM" && c.joined);
@@ -76,7 +73,15 @@ export function ChannelSidebar({
 
   function handleCreate(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      toast.error("Tên kênh không được trống");
+      return;
+    }
+    if (trimmed.length > 80) {
+      toast.error("Tên kênh tối đa 80 ký tự");
+      return;
+    }
     createMutation.mutate();
   }
 
@@ -103,6 +108,7 @@ export function ChannelSidebar({
       {showCreateForm && (
         <form
           onSubmit={handleCreate}
+          noValidate
           className="space-y-2 border-b border-[var(--color-border-default)] bg-[var(--color-neutral-50)] p-3"
         >
           <input

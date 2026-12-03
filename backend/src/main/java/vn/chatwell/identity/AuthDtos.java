@@ -31,8 +31,13 @@ public final class AuthDtos {
             String email,
 
             @NotBlank(message = "Mật khẩu không được trống")
-            String password
+            String password,
+
+            Boolean rememberMe
     ) {
+        public boolean isRememberMe() {
+            return Boolean.TRUE.equals(rememberMe);
+        }
     }
 
     public record UserResponse(

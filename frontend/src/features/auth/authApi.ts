@@ -28,6 +28,7 @@ export async function registerUser(payload: {
 export async function loginUser(payload: {
   email: string;
   password: string;
+  rememberMe: boolean;
 }): Promise<AuthResponse> {
   const res = await apiFetch<AuthResponse>("/api/auth/login", {
     method: "POST",

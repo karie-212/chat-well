@@ -1,34 +1,52 @@
 import { MessageSquare, Moon, Sun, UserPlus } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError } from "../../shared/api/httpClient";
 import { useTheme } from "../../shared/hooks/useTheme";
+import { useToast } from "../../shared/ui/Toast";
 import { useAuth } from "./AuthContext";
+import { extractRegisterError, validateRegister, type RegisterField } from "./authValidation";
 
 export function RegisterPage() {
   const { register } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const toast = useToast();
   const navigate = useNavigate();
+  const displayNameRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [invalidField, setInvalidField] = useState<RegisterField | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  function focusField(field: RegisterField | null) {
+    if (field === "displayName") displayNameRef.current?.focus();
+    else if (field === "email") emailRef.current?.focus();
+    else if (field === "password") passwordRef.current?.focus();
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setError(null);
+    const validationError = validateRegister(displayName, email, password);
+    if (validationError) {
+      setInvalidField(validationError.field);
+      toast.error(validationError.message);
+      focusField(validationError.field);
+      return;
+    }
+
+    setInvalidField(null);
     setSubmitting(true);
     try {
-      await register(email, password, displayName);
+      await register(email.trim(), password, displayName.trim());
+      toast.clear();
       navigate("/", { replace: true });
     } catch (err) {
-      if (err instanceof ApiError) {
-        const firstFieldError = err.errors ? Object.values(err.errors)[0] : undefined;
-        setError(firstFieldError ?? err.message);
-      } else {
-        setError("Đăng ký thất bại");
-      }
+      const { field, message } = extractRegisterError(err);
+      setInvalidField(field);
+      toast.error(message);
+      focusField(field);
     } finally {
       setSubmitting(false);
     }
@@ -60,13 +78,7 @@ export function RegisterPage() {
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          {error && (
-            <div className="rounded-[8px] border border-[var(--color-danger-soft-border)] bg-[var(--color-danger-soft-bg)] px-3 py-2 text-[13px] text-[var(--color-danger-soft-fg)]">
-              {error}
-            </div>
-          )}
-
+        <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
           <div>
             <label
               htmlFor="displayName"
@@ -75,13 +87,18 @@ export function RegisterPage() {
               Tên hiển thị
             </label>
             <input
+              ref={displayNameRef}
               id="displayName"
               type="text"
               required
               maxLength={50}
+              aria-invalid={invalidField === "displayName"}
               value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              className="cw-field"
+              onChange={(e) => {
+                setDisplayName(e.target.value);
+                if (invalidField === "displayName") setInvalidField(null);
+              }}
+              className={invalidField === "displayName" ? "cw-field cw-field--error" : "cw-field"}
               placeholder="Nguyễn Văn A"
             />
           </div>
@@ -94,12 +111,17 @@ export function RegisterPage() {
               Email
             </label>
             <input
+              ref={emailRef}
               id="email"
               type="email"
               required
+              aria-invalid={invalidField === "email"}
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="cw-field"
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (invalidField === "email") setInvalidField(null);
+              }}
+              className={invalidField === "email" ? "cw-field cw-field--error" : "cw-field"}
               placeholder="ban@example.com"
             />
           </div>
@@ -112,13 +134,18 @@ export function RegisterPage() {
               Mật khẩu (tối thiểu 8 ký tự)
             </label>
             <input
+              ref={passwordRef}
               id="password"
               type="password"
               required
               minLength={8}
+              aria-invalid={invalidField === "password"}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="cw-field"
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (invalidField === "password") setInvalidField(null);
+              }}
+              className={invalidField === "password" ? "cw-field cw-field--error" : "cw-field"}
               placeholder="••••••••"
             />
           </div>
