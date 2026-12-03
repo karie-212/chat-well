@@ -8,6 +8,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  Menu,
   MessageSquare,
   Moon,
   Plus,
@@ -15,6 +16,7 @@ import {
   Trash2,
   UserPlus,
   Users,
+  X,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "../../shared/api/httpClient";
@@ -28,6 +30,7 @@ import {
   leaveChannel,
 } from "../channel/channelApi";
 import { ChannelSidebar } from "../channel/ChannelSidebar";
+import { ChatPane } from "../chat/ChatPane";
 import {
   acceptInvite,
   createInvite,
@@ -65,6 +68,7 @@ export function WorkspaceShell() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [wsName, setWsName] = useState("");
   const [wsSlug, setWsSlug] = useState("");
@@ -210,8 +214,8 @@ export function WorkspaceShell() {
     setTimeout(() => setCopiedToken(false), 1800);
   }
 
-  return (
-    <div className="flex min-h-screen bg-[var(--color-bg-page)] text-[var(--color-text-primary)]">
+  const navigationRails = (
+    <div className="flex h-full shrink-0">
       <aside className="flex w-[60px] shrink-0 flex-col items-center gap-2.5 border-r border-[var(--color-border-default)] bg-[var(--color-neutral-50)] py-3">
         <div
           title="Chat-Well"
@@ -252,6 +256,7 @@ export function WorkspaceShell() {
           onClick={() => {
             setSelectedChannelId(null);
             setShowCreate((v) => !v);
+            setMobileNavOpen(false);
           }}
           className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-dashed border-[var(--color-border-input)] bg-transparent text-[var(--color-text-muted)] transition hover:border-[var(--color-border-focus)] hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)]"
         >
@@ -290,14 +295,42 @@ export function WorkspaceShell() {
           onSelectChannel={(id) => {
             setSelectedChannelId(id);
             setFeedback(null);
+            setMobileNavOpen(false);
           }}
           onError={(msg) => setFeedback(msg ? { kind: "error", text: msg } : null)}
         />
       )}
+    </div>
+  );
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-[var(--color-bg-page)] text-[var(--color-text-primary)]">
+      <div className="hidden h-full md:flex">{navigationRails}</div>
+
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-40 flex md:hidden">
+          <div className="relative z-10 flex h-full">{navigationRails}</div>
+          <button
+            type="button"
+            aria-label="Đóng thanh điều hướng"
+            onClick={() => setMobileNavOpen(false)}
+            className="flex-1 bg-black/35"
+          />
+        </div>
+      )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-[50px] shrink-0 items-center justify-between gap-4 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-5">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <header className="flex h-[50px] shrink-0 items-center justify-between gap-3 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((v) => !v)}
+              aria-label="Mở menu"
+              className="cw-btn cw-btn-ghost cw-btn--icon !h-8 !w-8 md:hidden"
+            >
+              {mobileNavOpen ? <X size={17} /> : <Menu size={17} />}
+            </button>
+
             {activeChannel ? (
               <>
                 {activeChannel.kind === "DM" ? (
@@ -323,7 +356,7 @@ export function WorkspaceShell() {
                 </h1>
                 {activeWorkspace && (
                   <>
-                    <span className="font-mono text-[12px] text-[var(--color-text-muted)]">
+                    <span className="hidden font-mono text-[12px] text-[var(--color-text-muted)] sm:inline">
                       /{activeWorkspace.slug}
                     </span>
                     <span className="cw-badge cw-badge-brand">{activeWorkspace.role}</span>
@@ -337,25 +370,27 @@ export function WorkspaceShell() {
             {activeChannel && activeChannel.kind !== "DM" && (
               <>
                 {!activeChannel.archivedAt && (
-                  <Select
-                    value=""
-                    placeholder="+ Thêm thành viên..."
-                    className="w-44"
-                    options={(membersQuery.data ?? [])
-                      .filter((m) => m.userId !== user?.id)
-                      .map((m) => ({
-                        value: m.userId,
-                        label: m.displayName,
-                      }))}
-                    onChange={(userId) => {
-                      if (userId) {
-                        inviteChannelMutation.mutate({
-                          channelId: activeChannel.id,
-                          userId,
-                        });
-                      }
-                    }}
-                  />
+                  <div className="hidden sm:block">
+                    <Select
+                      value=""
+                      placeholder="+ Thêm thành viên..."
+                      className="w-44"
+                      options={(membersQuery.data ?? [])
+                        .filter((m) => m.userId !== user?.id)
+                        .map((m) => ({
+                          value: m.userId,
+                          label: m.displayName,
+                        }))}
+                      onChange={(userId) => {
+                        if (userId) {
+                          inviteChannelMutation.mutate({
+                            channelId: activeChannel.id,
+                            userId,
+                          });
+                        }
+                      }}
+                    />
+                  </div>
                 )}
 
                 {canManageInvites && !activeChannel.archivedAt && (
@@ -365,7 +400,7 @@ export function WorkspaceShell() {
                     className="cw-btn cw-btn-secondary cw-btn--sm"
                   >
                     <Archive size={14} />
-                    <span>Lưu trữ</span>
+                    <span className="hidden sm:inline">Lưu trữ</span>
                   </button>
                 )}
 
@@ -375,17 +410,17 @@ export function WorkspaceShell() {
                   className="cw-btn cw-btn-ghost cw-btn--sm"
                 >
                   <LogOut size={14} />
-                  <span>Rời kênh</span>
+                  <span className="hidden sm:inline">Rời kênh</span>
                 </button>
               </>
             )}
 
             {user && (
-              <div className="flex items-center gap-2 rounded-full border border-[var(--color-border-default)] bg-[var(--color-neutral-50)] py-1 pr-3 pl-1">
+              <div className="flex items-center gap-2 rounded-full border border-[var(--color-border-default)] bg-[var(--color-neutral-50)] py-1 pr-2.5 pl-1">
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-avatar-bg)] text-[11px] font-bold text-[var(--color-avatar-fg)]">
                   {getInitials(user.displayName)}
                 </span>
-                <span className="max-w-[120px] truncate text-[13px] font-medium text-[var(--color-text-primary)]">
+                <span className="hidden max-w-[120px] truncate text-[13px] font-medium text-[var(--color-text-primary)] sm:inline">
                   {user.displayName}
                 </span>
               </div>
@@ -393,38 +428,29 @@ export function WorkspaceShell() {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-6">
-          {feedback && (
-            <div
-              className={`mb-5 rounded-[8px] border px-3.5 py-2.5 text-[13px] ${
-                feedback.kind === "error"
-                  ? "border-[var(--color-danger-soft-border)] bg-[var(--color-danger-soft-bg)] text-[var(--color-danger-soft-fg)]"
-                  : "border-[var(--color-success-soft-border)] bg-[var(--color-success-soft-bg)] text-[var(--color-success-soft-fg)]"
-              }`}
-            >
-              {feedback.text}
-            </div>
-          )}
+        {activeChannel && user ? (
+          <div className="min-h-0 flex-1">
+            <ChatPane
+              key={activeChannel.id}
+              channel={activeChannel}
+              currentUserId={user.id}
+              canModerate={canManageInvites}
+            />
+          </div>
+        ) : (
+          <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+            {feedback && (
+              <div
+                className={`mb-5 rounded-[8px] border px-3.5 py-2.5 text-[13px] ${
+                  feedback.kind === "error"
+                    ? "border-[var(--color-danger-soft-border)] bg-[var(--color-danger-soft-bg)] text-[var(--color-danger-soft-fg)]"
+                    : "border-[var(--color-success-soft-border)] bg-[var(--color-success-soft-bg)] text-[var(--color-success-soft-fg)]"
+                }`}
+              >
+                {feedback.text}
+              </div>
+            )}
 
-          {activeChannel ? (
-            <div className="cw-card flex min-h-[420px] flex-col items-center justify-center p-8 text-center">
-              <span className="flex h-11 w-11 items-center justify-center rounded-[10px] bg-[var(--color-brand-soft)] text-[var(--color-brand-soft-fg)]">
-                <MessageSquare size={20} />
-              </span>
-              <h2 className="mt-3 text-[16px] font-semibold text-[var(--color-text-primary)]">
-                {activeChannel.kind === "DM"
-                  ? `Cuộc trò chuyện với ${activeChannel.dmPeer?.displayName ?? "DM"}`
-                  : `Chào mừng đến với #${activeChannel.name}`}
-              </h2>
-              <p className="mt-1 max-w-md text-[13px] text-[var(--color-text-muted)]">
-                Kênh đã sẵn sàng — khung gửi &amp; nhận tin nhắn realtime theo thứ tự{" "}
-                <code className="rounded bg-[var(--color-neutral-100)] px-1.5 py-0.5 text-[12px]">
-                  seq
-                </code>{" "}
-                sẽ được nối vào đây ở Phase 4 &amp; 5.
-              </p>
-            </div>
-          ) : (
             <div className="mx-auto max-w-5xl space-y-6">
               <div className="cw-card flex flex-wrap items-center justify-between gap-4 p-4">
                 <div>
@@ -435,13 +461,13 @@ export function WorkspaceShell() {
                     Dán mã mời nhận được từ quản trị viên workspace khác
                   </p>
                 </div>
-                <form onSubmit={handleJoin} className="flex items-center gap-2">
+                <form onSubmit={handleJoin} className="flex w-full items-center gap-2 sm:w-auto">
                   <input
                     type="text"
                     value={joinToken}
                     onChange={(e) => setJoinToken(e.target.value)}
                     placeholder="Nhập mã lời mời..."
-                    className="cw-field cw-field--sm !w-60"
+                    className="cw-field cw-field--sm flex-1 sm:w-60"
                   />
                   <button
                     type="submit"
@@ -664,8 +690,8 @@ export function WorkspaceShell() {
                 </div>
               )}
             </div>
-          )}
-        </main>
+          </main>
+        )}
       </div>
     </div>
   );
