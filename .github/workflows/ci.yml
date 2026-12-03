@@ -19,6 +19,13 @@ jobs:
           java-version: "21"
           cache: maven
       - run: ./mvnw -B verify
+        env:
+          POSTGRES_USER: ghost
+          POSTGRES_PASSWORD: test-password
+          REDIS_PASSWORD: test-password
+          MINIO_ROOT_USER: ghost
+          MINIO_ROOT_PASSWORD: test-password-min-8
+          JWT_SECRET: ci-test-jwt-secret-at-least-32-characters-long
 
   frontend:
     runs-on: ubuntu-latest
