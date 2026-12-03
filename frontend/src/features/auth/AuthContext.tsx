@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { setUnauthorizedHandler } from "../../shared/api/httpClient";
+import { connectRealtime, disconnectRealtime } from "../../shared/ws/stompClient";
 import {
   loginUser,
   logoutUser,
@@ -11,7 +12,7 @@ import {
 interface AuthContextValue {
   user: AuthUser | null;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, rememberMe: boolean) => Promise<void>;
   register: (email: string, password: string, displayName: string) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -23,26 +24,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => setUser(null));
+    setUnauthorizedHandler(() => {
+      disconnectRealtime();
+      setUser(null);
+    });
     refreshSession()
-      .then((res) => setUser(res.user))
+      .then((res) => {
+        setUser(res.user);
+        connectRealtime();
+      })
       .catch(() => setUser(null))
       .finally(() => setIsLoading(false));
 
-    return () => setUnauthorizedHandler(null);
+    return () => {
+      setUnauthorizedHandler(null);
+      disconnectRealtime();
+    };
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const res = await loginUser({ email, password });
+  const login = useCallback(async (email: string, password: string, rememberMe: boolean) => {
+    const res = await loginUser({ email, password, rememberMe });
     setUser(res.user);
+    connectRealtime();
   }, []);
 
   const register = useCallback(async (email: string, password: string, displayName: string) => {
     const res = await registerUser({ email, password, displayName });
     setUser(res.user);
+    connectRealtime();
   }, []);
 
   const logout = useCallback(async () => {
+    disconnectRealtime();
     await logoutUser();
     setUser(null);
   }, []);

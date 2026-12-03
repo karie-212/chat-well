@@ -1,33 +1,45 @@
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { ApiError } from "../../shared/api/httpClient";
+import { getApiErrorMessage } from "../../shared/api/httpClient";
+import { useToast } from "../../shared/ui/Toast";
 import { acceptInvite } from "./workspaceApi";
 
 export function AcceptInvitePage() {
   const { token } = useParams<{ token: string }>();
   const navigate = useNavigate();
-  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!token) {
       return;
     }
+    let cancelled = false;
     acceptInvite(token)
-      .then(() => navigate("/", { replace: true }))
+      .then((joined) => {
+        if (cancelled) return;
+        toast.success(`Đã tham gia workspace ${joined.name}`);
+        navigate("/", { replace: true });
+      })
       .catch((err) => {
-        setError(err instanceof ApiError ? err.message : "Không thể chấp nhận lời mời");
+        if (cancelled) return;
+        setFailed(true);
+        toast.error(getApiErrorMessage(err, "Không thể chấp nhận lời mời"));
       });
-  }, [token, navigate]);
+    return () => {
+      cancelled = true;
+    };
+  }, [token, navigate, toast]);
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-[var(--color-bg-page)] px-4">
       <div className="cw-card w-full max-w-[380px] p-6 text-center">
-        {error ? (
+        {failed || !token ? (
           <>
-            <div className="rounded-[8px] border border-[var(--color-danger-soft-border)] bg-[var(--color-danger-soft-bg)] px-3 py-2 text-[13px] text-[var(--color-danger-soft-fg)]">
-              {error}
-            </div>
+            <p className="text-[14px] text-[var(--color-text-secondary)]">
+              Không thể tham gia workspace từ lời mời này.
+            </p>
             <button
               type="button"
               onClick={() => navigate("/", { replace: true })}

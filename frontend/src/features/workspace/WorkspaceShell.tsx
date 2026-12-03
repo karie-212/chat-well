@@ -19,9 +19,11 @@ import {
   X,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { ApiError } from "../../shared/api/httpClient";
+import { getApiErrorMessage } from "../../shared/api/httpClient";
 import { useTheme } from "../../shared/hooks/useTheme";
 import { Select } from "../../shared/ui/Select";
+import { useToast } from "../../shared/ui/Toast";
+import { useRealtimeStatus } from "../../shared/ws/stompClient";
 import { useAuth } from "../auth/AuthContext";
 import {
   archiveChannel,
@@ -64,6 +66,8 @@ function getInitials(name: string): string {
 export function WorkspaceShell() {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const realtimeStatus = useRealtimeStatus();
+  const toast = useToast();
   const queryClient = useQueryClient();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -77,7 +81,6 @@ export function WorkspaceShell() {
   const [copiedToken, setCopiedToken] = useState(false);
   const [inviteRole, setInviteRole] = useState<"MEMBER" | "ADMIN">("MEMBER");
   const [inviteMaxUses, setInviteMaxUses] = useState(5);
-  const [feedback, setFeedback] = useState<{ kind: "info" | "error"; text: string } | null>(null);
 
   const workspacesQuery = useQuery({
     queryKey: ["workspaces"],
@@ -122,10 +125,9 @@ export function WorkspaceShell() {
       setWsName("");
       setWsSlug("");
       setShowCreate(false);
-      setFeedback(null);
+      toast.success(`Đã tạo workspace ${created.name}`);
     },
-    onError: (err) =>
-      setFeedback({ kind: "error", text: err instanceof ApiError ? err.message : "Tạo workspace thất bại" }),
+    onError: (err) => toast.error(getApiErrorMessage(err, "Tạo workspace thất bại")),
   });
 
   const joinMutation = useMutation({
@@ -135,10 +137,9 @@ export function WorkspaceShell() {
       setSelectedId(joined.id);
       setSelectedChannelId(null);
       setJoinToken("");
-      setFeedback({ kind: "info", text: `Đã tham gia workspace ${joined.name}` });
+      toast.success(`Đã tham gia workspace ${joined.name}`);
     },
-    onError: (err) =>
-      setFeedback({ kind: "error", text: err instanceof ApiError ? err.message : "Không thể tham gia" }),
+    onError: (err) => toast.error(getApiErrorMessage(err, "Không thể tham gia")),
   });
 
   const createInviteMutation = useMutation({
@@ -148,17 +149,17 @@ export function WorkspaceShell() {
       setCreatedInvite(res);
       setCopiedToken(false);
       queryClient.invalidateQueries({ queryKey: ["workspace-invites", activeId] });
-      setFeedback(null);
     },
-    onError: (err) =>
-      setFeedback({ kind: "error", text: err instanceof ApiError ? err.message : "Tạo lời mời thất bại" }),
+    onError: (err) => toast.error(getApiErrorMessage(err, "Tạo lời mời thất bại")),
   });
 
   const revokeInviteMutation = useMutation({
     mutationFn: (inviteId: string) => revokeInvite(activeId!, inviteId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workspace-invites", activeId] });
+      toast.success("Đã thu hồi lời mời");
     },
+    onError: (err) => toast.error(getApiErrorMessage(err, "Thu hồi lời mời thất bại")),
   });
 
   const roleMutation = useMutation({
@@ -167,14 +168,14 @@ export function WorkspaceShell() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workspace-members", activeId] });
     },
+    onError: (err) => toast.error(getApiErrorMessage(err, "Cập nhật vai trò thất bại")),
   });
 
   const inviteChannelMutation = useMutation({
     mutationFn: ({ channelId, userId }: { channelId: string; userId: string }) =>
       inviteToChannel(channelId, userId),
-    onSuccess: () => setFeedback({ kind: "info", text: "Đã thêm thành viên vào kênh" }),
-    onError: (err) =>
-      setFeedback({ kind: "error", text: err instanceof ApiError ? err.message : "Không thể mời vào kênh" }),
+    onSuccess: () => toast.success("Đã thêm thành viên vào kênh"),
+    onError: (err) => toast.error(getApiErrorMessage(err, "Không thể mời vào kênh")),
   });
 
   const leaveChannelMutation = useMutation({
@@ -183,29 +184,65 @@ export function WorkspaceShell() {
       setSelectedChannelId(null);
       queryClient.invalidateQueries({ queryKey: ["channels", activeId] });
     },
-    onError: (err) =>
-      setFeedback({ kind: "error", text: err instanceof ApiError ? err.message : "Không thể rời kênh" }),
+    onError: (err) => toast.error(getApiErrorMessage(err, "Không thể rời kênh")),
   });
 
   const archiveChannelMutation = useMutation({
     mutationFn: archiveChannel,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["channels", activeId] });
-      setFeedback({ kind: "info", text: "Đã lưu trữ kênh" });
+      toast.success("Đã lưu trữ kênh");
     },
-    onError: (err) =>
-      setFeedback({ kind: "error", text: err instanceof ApiError ? err.message : "Không thể lưu trữ kênh" }),
+    onError: (err) => toast.error(getApiErrorMessage(err, "Không thể lưu trữ kênh")),
   });
 
   function handleCreateWorkspace(e: FormEvent) {
     e.preventDefault();
-    createWsMutation.mutate({ name: wsName.trim(), slug: wsSlug.trim() || slugify(wsName) });
+    const name = wsName.trim();
+    const slug = wsSlug.trim() || slugify(name);
+    if (!name) {
+      toast.error("Tên workspace không được trống");
+      return;
+    }
+    if (name.length > 80) {
+      toast.error("Tên workspace tối đa 80 ký tự");
+      return;
+    }
+    if (!slug) {
+      toast.error("Slug không được trống");
+      return;
+    }
+    if (slug.length < 2 || slug.length > 50) {
+      toast.error("Slug từ 2 đến 50 ký tự");
+      return;
+    }
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+      toast.error("Slug chỉ gồm chữ thường, số và dấu gạch ngang");
+      return;
+    }
+    createWsMutation.mutate({ name, slug });
   }
 
   function handleJoin(e: FormEvent) {
     e.preventDefault();
-    if (!joinToken.trim()) return;
-    joinMutation.mutate(joinToken.trim());
+    const token = joinToken.trim();
+    if (!token) {
+      toast.error("Vui lòng nhập mã lời mời");
+      return;
+    }
+    joinMutation.mutate(token);
+  }
+
+  function handleCreateInvite() {
+    if (!Number.isInteger(inviteMaxUses) || inviteMaxUses < 1 || inviteMaxUses > 1000) {
+      toast.error("Số lượt tối đa phải từ 1 đến 1000");
+      return;
+    }
+    createInviteMutation.mutate({
+      role: inviteRole,
+      maxUses: inviteMaxUses,
+      expiresInHours: 48,
+    });
   }
 
   function handleCopyInvite(token: string) {
@@ -237,7 +274,6 @@ export function WorkspaceShell() {
                 setSelectedId(ws.id);
                 setSelectedChannelId(null);
                 setCreatedInvite(null);
-                setFeedback(null);
               }}
               className={`flex h-10 w-10 items-center justify-center rounded-[10px] border text-[13px] font-bold transition ${
                 isActive
@@ -294,10 +330,8 @@ export function WorkspaceShell() {
           activeChannelId={activeChannel?.id ?? null}
           onSelectChannel={(id) => {
             setSelectedChannelId(id);
-            setFeedback(null);
             setMobileNavOpen(false);
           }}
-          onError={(msg) => setFeedback(msg ? { kind: "error", text: msg } : null)}
         />
       )}
     </div>
@@ -415,6 +449,28 @@ export function WorkspaceShell() {
               </>
             )}
 
+            <div
+              title={`Trạng thái WebSocket: ${realtimeStatus}`}
+              className="hidden items-center gap-1.5 rounded-full border border-[var(--color-border-default)] bg-[var(--color-neutral-50)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text-secondary)] sm:flex"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  realtimeStatus === "connected"
+                    ? "bg-emerald-500"
+                    : realtimeStatus === "connecting"
+                      ? "bg-amber-400"
+                      : "bg-[var(--color-text-muted)]"
+                }`}
+              />
+              <span>
+                {realtimeStatus === "connected"
+                  ? "Trực tuyến"
+                  : realtimeStatus === "connecting"
+                    ? "Đang kết nối"
+                    : "Ngoại tuyến"}
+              </span>
+            </div>
+
             {user && (
               <div className="flex items-center gap-2 rounded-full border border-[var(--color-border-default)] bg-[var(--color-neutral-50)] py-1 pr-2.5 pl-1">
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-avatar-bg)] text-[11px] font-bold text-[var(--color-avatar-fg)]">
@@ -434,23 +490,12 @@ export function WorkspaceShell() {
               key={activeChannel.id}
               channel={activeChannel}
               currentUserId={user.id}
+              currentUserDisplayName={user.displayName}
               canModerate={canManageInvites}
             />
           </div>
         ) : (
           <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-            {feedback && (
-              <div
-                className={`mb-5 rounded-[8px] border px-3.5 py-2.5 text-[13px] ${
-                  feedback.kind === "error"
-                    ? "border-[var(--color-danger-soft-border)] bg-[var(--color-danger-soft-bg)] text-[var(--color-danger-soft-fg)]"
-                    : "border-[var(--color-success-soft-border)] bg-[var(--color-success-soft-bg)] text-[var(--color-success-soft-fg)]"
-                }`}
-              >
-                {feedback.text}
-              </div>
-            )}
-
             <div className="mx-auto max-w-5xl space-y-6">
               <div className="cw-card flex flex-wrap items-center justify-between gap-4 p-4">
                 <div>
@@ -461,7 +506,11 @@ export function WorkspaceShell() {
                     Dán mã mời nhận được từ quản trị viên workspace khác
                   </p>
                 </div>
-                <form onSubmit={handleJoin} className="flex w-full items-center gap-2 sm:w-auto">
+                <form
+                  onSubmit={handleJoin}
+                  noValidate
+                  className="flex w-full items-center gap-2 sm:w-auto"
+                >
                   <input
                     type="text"
                     value={joinToken}
@@ -481,7 +530,11 @@ export function WorkspaceShell() {
               </div>
 
               {(showCreate || (!workspacesQuery.isLoading && workspaces.length === 0)) && (
-                <form onSubmit={handleCreateWorkspace} className="cw-card max-w-lg space-y-4 p-5">
+                <form
+                  onSubmit={handleCreateWorkspace}
+                  noValidate
+                  className="cw-card max-w-lg space-y-4 p-5"
+                >
                   <h2 className="text-[15px] font-semibold text-[var(--color-text-primary)]">
                     Tạo Workspace mới
                   </h2>
@@ -624,13 +677,7 @@ export function WorkspaceShell() {
                         </div>
                         <button
                           type="button"
-                          onClick={() =>
-                            createInviteMutation.mutate({
-                              role: inviteRole,
-                              maxUses: inviteMaxUses,
-                              expiresInHours: 48,
-                            })
-                          }
+                          onClick={handleCreateInvite}
                           className="cw-btn cw-btn-submit cw-btn--sm"
                         >
                           <Plus size={14} />
