@@ -5,12 +5,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -21,8 +17,6 @@ import vn.chatwell.channel.Channel;
 import vn.chatwell.channel.ChannelAccessGuard;
 import vn.chatwell.channel.ChannelMemberRepository;
 import vn.chatwell.channel.ChannelRepository;
-import vn.chatwell.identity.User;
-import vn.chatwell.identity.UserRepository;
 import vn.chatwell.messaging.MessageDtos.MessagePageResponse;
 import vn.chatwell.messaging.MessageDtos.MessageResponse;
 import vn.chatwell.messaging.MessageDtos.SendMessageRequest;
@@ -42,7 +36,9 @@ public class MessageService {
     private final ChannelMemberRepository channelMemberRepository;
     private final ChannelAccessGuard channelAccessGuard;
     private final WorkspaceMemberRepository workspaceMemberRepository;
-    private final UserRepository userRepository;
+    private final PinRepository pinRepository;
+    private final MentionSyncService mentionSyncService;
+    private final MessageEnricher messageEnricher;
     private final ApplicationEventPublisher eventPublisher;
     private final StringRedisTemplate redisTemplate;
 
@@ -52,7 +48,9 @@ public class MessageService {
             ChannelMemberRepository channelMemberRepository,
             ChannelAccessGuard channelAccessGuard,
             WorkspaceMemberRepository workspaceMemberRepository,
-            UserRepository userRepository,
+            PinRepository pinRepository,
+            MentionSyncService mentionSyncService,
+            MessageEnricher messageEnricher,
             ApplicationEventPublisher eventPublisher,
             StringRedisTemplate redisTemplate
     ) {
@@ -61,7 +59,9 @@ public class MessageService {
         this.channelMemberRepository = channelMemberRepository;
         this.channelAccessGuard = channelAccessGuard;
         this.workspaceMemberRepository = workspaceMemberRepository;
-        this.userRepository = userRepository;
+        this.pinRepository = pinRepository;
+        this.mentionSyncService = mentionSyncService;
+        this.messageEnricher = messageEnricher;
         this.eventPublisher = eventPublisher;
         this.redisTemplate = redisTemplate;
     }
@@ -76,15 +76,25 @@ public class MessageService {
             throw new DomainException(HttpStatus.BAD_REQUEST, "EMPTY_MESSAGE", "Nội dung tin nhắn không được trống");
         }
 
-        if (request.parentId() != null && !messageRepository.existsByChannelIdAndId(channelId, request.parentId())) {
-            throw new DomainException(HttpStatus.NOT_FOUND, "PARENT_NOT_FOUND", "Tin nhắn gốc không tồn tại trong kênh này");
+        if (request.parentId() != null) {
+            Message parent = messageRepository.findByChannelIdAndId(channelId, request.parentId())
+                    .orElseThrow(() -> new DomainException(
+                            HttpStatus.NOT_FOUND, "PARENT_NOT_FOUND", "Tin nhắn gốc không tồn tại trong kênh này"));
+            if (parent.getDeletedAt() != null) {
+                throw new DomainException(
+                        HttpStatus.CONFLICT, "PARENT_DELETED", "Không thể trả lời tin nhắn đã bị xóa");
+            }
+            if (parent.getParentId() != null) {
+                throw new DomainException(
+                        HttpStatus.BAD_REQUEST, "NESTED_THREAD_NOT_ALLOWED", "Chỉ hỗ trợ trả lời vào tin nhắn gốc của thread");
+            }
         }
 
         // Fast path for duplicate retries before taking row lock
         Optional<Message> alreadySent = messageRepository.findByChannelIdAndSenderIdAndClientMsgId(
                 channelId, senderId, clientMsgId);
         if (alreadySent.isPresent()) {
-            return new SendResult(toResponse(alreadySent.get(), resolveDisplayName(senderId)), false);
+            return new SendResult(messageEnricher.enrichOne(alreadySent.get(), senderId), false);
         }
 
         // Serialize senders in the same channel and re-check idempotency under lock
@@ -92,7 +102,7 @@ public class MessageService {
         Optional<Message> raced = messageRepository.findByChannelIdAndSenderIdAndClientMsgId(
                 channelId, senderId, clientMsgId);
         if (raced.isPresent()) {
-            return new SendResult(toResponse(raced.get(), resolveDisplayName(senderId)), false);
+            return new SendResult(messageEnricher.enrichOne(raced.get(), senderId), false);
         }
 
         enforceSlowmodeIfNeeded(channel, senderId);
@@ -106,11 +116,12 @@ public class MessageService {
                 request.parentId(),
                 clientMsgId
         ));
+        mentionSyncService.syncMentions(channelId, saved.getId(), body, request.mentionedUserIds(), false);
         channelMemberRepository.markReadUpTo(channelId, senderId, nextSeq);
 
-        MessageResponse response = toResponse(saved, resolveDisplayName(senderId));
-        eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.CREATED, channelId, response));
-        return new SendResult(response, true);
+        MessageResponse broadcast = messageEnricher.enrichForBroadcast(saved);
+        eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.CREATED, channelId, broadcast));
+        return new SendResult(broadcast, true);
     }
 
     @Transactional(readOnly = true)
@@ -153,20 +164,7 @@ public class MessageService {
             Collections.reverse(page);
         }
 
-        Set<UUID> senderIds = page.stream().map(Message::getSenderId).collect(Collectors.toSet());
-        Map<UUID, User> users = senderIds.isEmpty()
-                ? Map.of()
-                : userRepository.findAllById(senderIds).stream()
-                        .collect(Collectors.toMap(User::getId, Function.identity()));
-
-        List<MessageResponse> items = page.stream()
-                .map(msg -> {
-                    User sender = users.get(msg.getSenderId());
-                    String name = sender != null ? sender.getDisplayName() : "Người dùng";
-                    return toResponse(msg, name);
-                })
-                .toList();
-
+        List<MessageResponse> items = messageEnricher.enrichMessages(page, actorId);
         Long nextBeforeSeq = !items.isEmpty() ? items.getFirst().seq() : null;
         Long nextAfterSeq = !items.isEmpty() ? items.getLast().seq() : null;
 
@@ -175,6 +173,11 @@ public class MessageService {
 
     @Transactional
     public MessageResponse editMessage(UUID actorId, UUID messageId, String newBody) {
+        return editMessage(actorId, messageId, newBody, null);
+    }
+
+    @Transactional
+    public MessageResponse editMessage(UUID actorId, UUID messageId, String newBody, List<UUID> mentionedUserIds) {
         Message message = messageRepository.findById(messageId)
                 .orElseThrow(() -> new DomainException(HttpStatus.NOT_FOUND, "MESSAGE_NOT_FOUND", "Không tìm thấy tin nhắn"));
 
@@ -194,9 +197,11 @@ public class MessageService {
 
         message.edit(trimmed, Instant.now());
         Message saved = messageRepository.saveAndFlush(message);
-        MessageResponse response = toResponse(saved, resolveDisplayName(saved.getSenderId()));
-        eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.EDITED, saved.getChannelId(), response));
-        return response;
+        mentionSyncService.syncMentions(saved.getChannelId(), saved.getId(), trimmed, mentionedUserIds, true);
+
+        MessageResponse broadcast = messageEnricher.enrichForBroadcast(saved);
+        eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.EDITED, saved.getChannelId(), broadcast));
+        return messageEnricher.enrichOne(saved, actorId);
     }
 
     @Transactional
@@ -221,13 +226,15 @@ public class MessageService {
         if (newlyDeleted) {
             message.softDelete(Instant.now());
             message = messageRepository.saveAndFlush(message);
+            mentionSyncService.clearMentions(message.getId());
+            pinRepository.deletePin(message.getChannelId(), message.getId());
         }
 
-        MessageResponse response = toResponse(message, resolveDisplayName(message.getSenderId()));
+        MessageResponse broadcast = messageEnricher.enrichForBroadcast(message);
         if (newlyDeleted) {
-            eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.DELETED, message.getChannelId(), response));
+            eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.DELETED, message.getChannelId(), broadcast));
         }
-        return response;
+        return broadcast;
     }
 
     private void enforceSlowmodeIfNeeded(Channel channel, UUID senderId) {
@@ -254,27 +261,5 @@ public class MessageService {
                     "Chế độ chậm đang bật — vui lòng chờ " + waitSec + " giây"
             );
         }
-    }
-
-    private String resolveDisplayName(UUID userId) {
-        return userRepository.findById(userId)
-                .map(User::getDisplayName)
-                .orElse("Người dùng");
-    }
-
-    private static MessageResponse toResponse(Message msg, String senderDisplayName) {
-        return new MessageResponse(
-                msg.getId(),
-                msg.getChannelId(),
-                msg.getSeq(),
-                msg.getSenderId(),
-                senderDisplayName,
-                msg.getBody(),
-                msg.getParentId(),
-                msg.getClientMsgId(),
-                msg.getEditedAt(),
-                msg.getDeletedAt(),
-                msg.getCreatedAt()
-        );
     }
 }

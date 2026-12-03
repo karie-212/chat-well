@@ -11,6 +11,8 @@ public record MessageEvent(
     public enum Kind {
         CREATED,
         EDITED,
-        DELETED
+        DELETED,
+        REACTIONS_UPDATED,
+        PIN_UPDATED
     }
 }

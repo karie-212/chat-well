@@ -61,7 +61,8 @@ public class MessageController {
             @PathVariable UUID messageId,
             @Valid @RequestBody EditMessageRequest request
     ) {
-        return messageService.editMessage(UUID.fromString(jwt.getSubject()), messageId, request.body());
+        return messageService.editMessage(
+                UUID.fromString(jwt.getSubject()), messageId, request.body(), request.mentionedUserIds());
     }
 
     @DeleteMapping("/messages/{messageId}")

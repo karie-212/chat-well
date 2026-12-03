@@ -10,6 +10,10 @@ public interface ChannelMemberRepository extends JpaRepository<ChannelMember, Ch
 
     List<ChannelMember> findByWorkspaceIdAndIdUserId(UUID workspaceId, UUID userId);
 
+    List<ChannelMember> findByIdChannelId(UUID channelId);
+
+    List<ChannelMember> findByIdUserId(UUID userId);
+
     @Query(value = """
             UPDATE channel_members cm
             SET last_read_seq = LEAST(GREATEST(cm.last_read_seq, :seq), c.last_seq)
