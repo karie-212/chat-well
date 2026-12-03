@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { AtSign, Hash, Lock, Plus, Settings, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "../../shared/api/httpClient";
 import type { MemberSummary } from "../workspace/workspaceApi";
@@ -79,49 +80,52 @@ export function ChannelSidebar({
   }
 
   return (
-    <aside className="flex w-64 flex-col border-r border-slate-800 bg-slate-900/70">
-      <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+    <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--color-border-default)] bg-[var(--color-bg-surface)]">
+      <div className="flex h-[50px] items-center justify-between border-b border-[var(--color-border-default)] px-3.5">
         <button
           type="button"
           onClick={() => onSelectChannel(null)}
-          className="truncate text-left text-sm font-semibold text-white hover:text-indigo-300"
+          className="truncate text-left text-[15px] font-semibold text-[var(--color-text-primary)] hover:text-[var(--color-action-primary)]"
         >
           {workspaceName}
         </button>
         <button
           type="button"
           onClick={() => setShowCreateForm((v) => !v)}
-          title="Tạo kênh mới"
-          className="rounded px-1.5 py-0.5 text-sm text-slate-400 hover:bg-slate-800 hover:text-white"
+          title={showCreateForm ? "Đóng" : "Tạo kênh mới"}
+          className="cw-btn cw-btn-ghost cw-btn--icon !h-8 !w-8"
         >
-          +
+          {showCreateForm ? <X size={16} /> : <Plus size={16} />}
         </button>
       </div>
 
       {showCreateForm && (
-        <form onSubmit={handleCreate} className="space-y-2 border-b border-slate-800 p-3">
+        <form
+          onSubmit={handleCreate}
+          className="space-y-2 border-b border-[var(--color-border-default)] bg-[var(--color-neutral-50)] p-3"
+        >
           <input
             type="text"
             required
             maxLength={80}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Tên kênh..."
-            className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+            placeholder="Tên kênh mới..."
+            className="cw-field cw-field--sm"
           />
           <div className="flex items-center gap-2">
             <select
               value={kind}
               onChange={(e) => setKind(e.target.value as "PUBLIC" | "PRIVATE")}
-              className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs"
+              className="cw-field cw-field--sm flex-1"
             >
-              <option value="PUBLIC">Công khai (#)</option>
-              <option value="PRIVATE">Riêng tư (🔒)</option>
+              <option value="PUBLIC">Công khai</option>
+              <option value="PRIVATE">Riêng tư</option>
             </select>
             <button
               type="submit"
               disabled={createMutation.isPending}
-              className="rounded bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
+              className="cw-btn cw-btn-primary cw-btn--sm"
             >
               Tạo
             </button>
@@ -129,57 +133,69 @@ export function ChannelSidebar({
         </form>
       )}
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-3 text-sm">
+      <div className="flex-1 space-y-5 overflow-y-auto p-2.5">
         <div>
-          <div className="px-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+          <div className="px-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
             Kênh của tôi
           </div>
-          <ul className="mt-1 space-y-0.5">
-            {myChannels.map((ch) => (
-              <li key={ch.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelectChannel(ch.id)}
-                  className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition ${
-                    ch.id === activeChannelId
-                      ? "bg-indigo-600/20 text-indigo-200"
-                      : "text-slate-300 hover:bg-slate-800"
-                  }`}
-                >
-                  <span className="truncate">
-                    {ch.kind === "PRIVATE" ? "🔒 " : "# "}
-                    {ch.name}
-                  </span>
-                  {ch.unreadCount > 0 && (
-                    <span className="rounded-full bg-indigo-600 px-1.5 text-[11px] font-medium text-white">
-                      {ch.unreadCount}
+          <ul className="mt-1.5 space-y-0.5">
+            {myChannels.map((ch) => {
+              const isActive = ch.id === activeChannelId;
+              return (
+                <li key={ch.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectChannel(ch.id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[14px] transition ${
+                      isActive
+                        ? "bg-[var(--color-brand-soft)] font-semibold text-[var(--color-brand-soft-fg)]"
+                        : "font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)]"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      {ch.kind === "PRIVATE" ? (
+                        <Lock size={15} className="shrink-0 opacity-75" />
+                      ) : (
+                        <Hash size={15} className="shrink-0 opacity-75" />
+                      )}
+                      <span className="truncate">{ch.name}</span>
                     </span>
-                  )}
-                </button>
-              </li>
-            ))}
+                    {ch.unreadCount > 0 && (
+                      <span className="cw-badge cw-badge-brand !px-1.5 !text-[11px]">
+                        {ch.unreadCount}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
             {myChannels.length === 0 && (
-              <li className="px-2 py-1 text-xs text-slate-500">Chưa tham gia kênh nào</li>
+              <li className="px-2.5 py-1.5 text-[12px] text-[var(--color-text-muted)]">
+                Chưa tham gia kênh nào
+              </li>
             )}
           </ul>
         </div>
 
         {discoverChannels.length > 0 && (
           <div>
-            <div className="px-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+            <div className="px-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
               Kênh công khai
             </div>
-            <ul className="mt-1 space-y-0.5">
+            <ul className="mt-1.5 space-y-0.5">
               {discoverChannels.map((ch) => (
                 <li
                   key={ch.id}
-                  className="flex items-center justify-between rounded-lg px-2 py-1.5 text-slate-400 hover:bg-slate-800/60"
+                  className="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[13px] text-[var(--color-text-secondary)] hover:bg-[var(--color-neutral-100)]"
                 >
-                  <span className="truncate"># {ch.name}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Hash size={14} className="shrink-0 opacity-70" />
+                    <span className="truncate">{ch.name}</span>
+                  </span>
                   <button
                     type="button"
                     onClick={() => joinMutation.mutate(ch.id)}
-                    className="rounded bg-slate-800 px-2 py-0.5 text-xs text-indigo-300 hover:bg-indigo-600 hover:text-white"
+                    className="cw-btn cw-btn-submit !h-7 !px-2.5 !text-[12px]"
                   >
                     Tham gia
                   </button>
@@ -190,34 +206,40 @@ export function ChannelSidebar({
         )}
 
         <div>
-          <div className="px-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+          <div className="px-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
             Tin nhắn trực tiếp
           </div>
-          <ul className="mt-1 space-y-0.5">
-            {dmChannels.map((ch) => (
-              <li key={ch.id}>
-                <button
-                  type="button"
-                  onClick={() => onSelectChannel(ch.id)}
-                  className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition ${
-                    ch.id === activeChannelId
-                      ? "bg-indigo-600/20 text-indigo-200"
-                      : "text-slate-300 hover:bg-slate-800"
-                  }`}
-                >
-                  <span className="truncate">@ {ch.dmPeer?.displayName ?? "DM"}</span>
-                  {ch.unreadCount > 0 && (
-                    <span className="rounded-full bg-indigo-600 px-1.5 text-[11px] font-medium text-white">
-                      {ch.unreadCount}
+          <ul className="mt-1.5 space-y-0.5">
+            {dmChannels.map((ch) => {
+              const isActive = ch.id === activeChannelId;
+              return (
+                <li key={ch.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectChannel(ch.id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[14px] transition ${
+                      isActive
+                        ? "bg-[var(--color-brand-soft)] font-semibold text-[var(--color-brand-soft-fg)]"
+                        : "font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)]"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <AtSign size={15} className="shrink-0 opacity-75" />
+                      <span className="truncate">{ch.dmPeer?.displayName ?? "DM"}</span>
                     </span>
-                  )}
-                </button>
-              </li>
-            ))}
+                    {ch.unreadCount > 0 && (
+                      <span className="cw-badge cw-badge-brand !px-1.5 !text-[11px]">
+                        {ch.unreadCount}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
 
           {otherMembers.length > 0 && (
-            <div className="mt-2 px-2">
+            <div className="mt-2 px-1">
               <select
                 defaultValue=""
                 onChange={(e) => {
@@ -226,9 +248,9 @@ export function ChannelSidebar({
                     e.target.value = "";
                   }
                 }}
-                className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-300"
+                className="cw-field cw-field--sm"
               >
-                <option value="">+ Nhắn tin với...</option>
+                <option value="">+ Nhắn tin với thành viên...</option>
                 {otherMembers.map((m) => (
                   <option key={m.userId} value={m.userId}>
                     {m.displayName}
@@ -240,13 +262,16 @@ export function ChannelSidebar({
         </div>
       </div>
 
-      <div className="border-t border-slate-800 p-3">
+      <div className="border-t border-[var(--color-border-default)] p-2.5">
         <button
           type="button"
           onClick={() => onSelectChannel(null)}
-          className="w-full rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+          className={`cw-btn w-full justify-start !h-9 !px-2.5 !text-[13px] ${
+            activeChannelId === null ? "cw-btn-secondary" : "cw-btn-ghost"
+          }`}
         >
-          Quản lý Workspace & Lời mời
+          <Settings size={15} />
+          <span>Quản lý Workspace</span>
         </button>
       </div>
     </aside>

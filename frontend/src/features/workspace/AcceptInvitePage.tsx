@@ -1,3 +1,4 @@
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ApiError } from "../../shared/api/httpClient";
@@ -20,21 +21,27 @@ export function AcceptInvitePage() {
   }, [token, navigate]);
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 text-slate-100">
-      <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-slate-900 p-6 text-center">
+    <main className="flex min-h-screen items-center justify-center bg-[var(--color-bg-page)] px-4">
+      <div className="cw-card w-full max-w-[380px] p-6 text-center">
         {error ? (
           <>
-            <p className="text-sm text-red-300">{error}</p>
+            <div className="rounded-[8px] border border-[var(--color-danger-soft-border)] bg-[var(--color-danger-soft-bg)] px-3 py-2 text-[13px] text-[var(--color-danger-soft-fg)]">
+              {error}
+            </div>
             <button
               type="button"
               onClick={() => navigate("/", { replace: true })}
-              className="mt-4 rounded-lg bg-slate-800 px-4 py-2 text-sm hover:bg-slate-700"
+              className="cw-btn cw-btn-secondary mt-4"
             >
-              Về trang chính
+              <ArrowLeft size={16} />
+              <span>Về trang chính</span>
             </button>
           </>
         ) : (
-          <p className="text-sm text-slate-300">Đang tham gia workspace...</p>
+          <div className="flex items-center justify-center gap-2 text-[14px] text-[var(--color-text-secondary)]">
+            <Loader2 size={16} className="animate-spin" />
+            <span>Đang tham gia workspace...</span>
+          </div>
         )}
       </div>
     </main>

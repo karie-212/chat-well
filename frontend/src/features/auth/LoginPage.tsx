@@ -1,10 +1,13 @@
+import { LogIn, MessageSquare, Moon, Sun } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError } from "../../shared/api/httpClient";
+import { useTheme } from "../../shared/hooks/useTheme";
 import { useAuth } from "./AuthContext";
 
 export function LoginPage() {
   const { login } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -26,20 +29,43 @@ export function LoginPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 text-slate-100">
-      <div className="w-full max-w-sm rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
-        <h1 className="text-xl font-semibold">Đăng nhập Chat-Well</h1>
-        <p className="mt-1 text-sm text-slate-400">Chào mừng quay lại workspace của bạn</p>
+    <main className="relative flex min-h-screen items-center justify-center bg-[var(--color-bg-page)] px-4">
+      <button
+        type="button"
+        onClick={toggleTheme}
+        title={theme === "dark" ? "Chuyển giao diện sáng" : "Chuyển giao diện tối"}
+        className="cw-btn cw-btn-ghost cw-btn--icon fixed top-4 right-4"
+      >
+        {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+      </button>
+
+      <div className="cw-card w-full max-w-[380px] p-6">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-[8px] bg-[var(--color-brand-soft)] text-[var(--color-brand-soft-fg)]">
+            <MessageSquare size={18} strokeWidth={2} />
+          </span>
+          <div>
+            <h1 className="text-[18px] font-semibold leading-tight text-[var(--color-text-primary)]">
+              Đăng nhập Chat-Well
+            </h1>
+            <p className="text-[13px] text-[var(--color-text-muted)]">
+              Chào mừng quay lại workspace của bạn
+            </p>
+          </div>
+        </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           {error && (
-            <div className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+            <div className="rounded-[8px] border border-[var(--color-danger-soft-border)] bg-[var(--color-danger-soft-bg)] px-3 py-2 text-[13px] text-[var(--color-danger-soft-fg)]">
               {error}
             </div>
           )}
 
           <div>
-            <label htmlFor="email" className="block text-sm font-medium text-slate-300">
+            <label
+              htmlFor="email"
+              className="mb-1.5 block text-[13px] font-medium text-[var(--color-text-secondary)]"
+            >
               Email
             </label>
             <input
@@ -48,13 +74,16 @@ export function LoginPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="cw-field"
               placeholder="ban@example.com"
             />
           </div>
 
           <div>
-            <label htmlFor="password" className="block text-sm font-medium text-slate-300">
+            <label
+              htmlFor="password"
+              className="mb-1.5 block text-[13px] font-medium text-[var(--color-text-secondary)]"
+            >
               Mật khẩu
             </label>
             <input
@@ -63,23 +92,23 @@ export function LoginPage() {
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              className="cw-field"
               placeholder="••••••••"
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-lg bg-indigo-600 py-2 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50"
-          >
-            {submitting ? "Đang đăng nhập..." : "Đăng nhập"}
+          <button type="submit" disabled={submitting} className="cw-btn cw-btn-primary w-full">
+            <LogIn size={16} />
+            <span>{submitting ? "Đang đăng nhập..." : "Đăng nhập"}</span>
           </button>
         </form>
 
-        <p className="mt-4 text-center text-sm text-slate-400">
+        <p className="mt-5 text-center text-[13px] text-[var(--color-text-muted)]">
           Chưa có tài khoản?{" "}
-          <Link to="/register" className="text-indigo-400 hover:underline">
+          <Link
+            to="/register"
+            className="font-semibold text-[var(--color-action-primary)] hover:underline"
+          >
             Đăng ký
           </Link>
         </p>
