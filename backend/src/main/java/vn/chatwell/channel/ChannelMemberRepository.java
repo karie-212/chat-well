@@ -20,4 +20,19 @@ public interface ChannelMemberRepository extends JpaRepository<ChannelMember, Ch
             RETURNING cm.last_read_seq
             """, nativeQuery = true)
     Long markReadUpTo(@Param("channelId") UUID channelId, @Param("userId") UUID userId, @Param("seq") long seq);
+
+    @Query(value = """
+            UPDATE channel_members cm
+            SET last_read_seq = LEAST(GREATEST(:targetLastReadSeq, 0), c.last_seq)
+            FROM channels c
+            WHERE cm.channel_id = :channelId
+              AND cm.user_id = :userId
+              AND c.id = cm.channel_id
+            RETURNING cm.last_read_seq
+            """, nativeQuery = true)
+    Long setLastReadSeq(
+            @Param("channelId") UUID channelId,
+            @Param("userId") UUID userId,
+            @Param("targetLastReadSeq") long targetLastReadSeq
+    );
 }

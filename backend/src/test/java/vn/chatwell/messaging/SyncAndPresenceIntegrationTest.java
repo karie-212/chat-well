@@ -181,6 +181,37 @@ class SyncAndPresenceIntegrationTest {
         JsonNode presenceResp = getAuth(bobToken, "/api/workspaces/" + wsId + "/presence");
         assertThat(presenceResp.get("onlineUserIds").toString()).contains(aliceId.toString());
 
+        // Alice switches to DND with custom status -> Bob receives DND event + REST snapshot includes it
+        exchangeAuth(aliceToken, HttpMethod.PUT, "/api/presence/status", Map.of(
+                "status", "DND",
+                "customEmoji", "🎧",
+                "customText", "Đang tập trung",
+                "expiresInMinutes", 60
+        ));
+        PresenceEvent dndEvent = bobPresence.poll(5, TimeUnit.SECONDS);
+        assertThat(dndEvent).isNotNull();
+        assertThat(dndEvent.online()).isTrue();
+        assertThat(dndEvent.status().name()).isEqualTo("DND");
+        assertThat(dndEvent.customText()).isEqualTo("Đang tập trung");
+
+        // Alice switches to INVISIBLE -> appears offline to Bob, while /api/presence/me still shows INVISIBLE
+        exchangeAuth(aliceToken, HttpMethod.PUT, "/api/presence/status", Map.of(
+                "status", "INVISIBLE"
+        ));
+        PresenceEvent invisibleEvent = bobPresence.poll(5, TimeUnit.SECONDS);
+        assertThat(invisibleEvent).isNotNull();
+        assertThat(invisibleEvent.online()).isFalse();
+        assertThat(invisibleEvent.status().name()).isEqualTo("OFFLINE");
+
+        JsonNode myPresence = getAuth(aliceToken, "/api/presence/me");
+        assertThat(myPresence.get("status").asText()).isEqualTo("INVISIBLE");
+
+        // Switch back to ONLINE so disconnect test verifies offline broadcast
+        exchangeAuth(aliceToken, HttpMethod.PUT, "/api/presence/status", Map.of("status", "ONLINE"));
+        PresenceEvent backOnline = bobPresence.poll(5, TimeUnit.SECONDS);
+        assertThat(backOnline).isNotNull();
+        assertThat(backOnline.online()).isTrue();
+
         // Outsider forbidden from reading workspace presence via REST
         HttpHeaders outsiderHeaders = new HttpHeaders();
         outsiderHeaders.setBearerAuth(outsiderToken);

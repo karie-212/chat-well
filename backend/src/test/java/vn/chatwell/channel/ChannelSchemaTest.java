@@ -99,6 +99,43 @@ class ChannelSchemaTest {
         )).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    void enforcesV5UxEnhancementConstraints() {
+        // Empty category rejected
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO channels (workspace_id, kind, name, category, created_by) VALUES (?, 'PUBLIC', 'c1', '', ?)",
+                wsA, aliceId
+        )).isInstanceOf(DataIntegrityViolationException.class);
+
+        // Negative or oversized slowmode rejected
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO channels (workspace_id, kind, name, slowmode_seconds, created_by) VALUES (?, 'PUBLIC', 'c2', -1, ?)",
+                wsA, aliceId
+        )).isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO channels (workspace_id, kind, name, slowmode_seconds, created_by) VALUES (?, 'PUBLIC', 'c3', 30000, ?)",
+                wsA, aliceId
+        )).isInstanceOf(DataIntegrityViolationException.class);
+
+        // DM cannot have category or slowmode
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO channels (workspace_id, kind, dm_key, category, created_by) VALUES (?, 'DM', 'a:b', 'Team', ?)",
+                wsA, aliceId
+        )).isInstanceOf(DataIntegrityViolationException.class);
+
+        UUID channelId = jdbc.queryForObject(
+                "INSERT INTO channels (workspace_id, kind, name, created_by) VALUES (?, 'PUBLIC', 'valid', ?) RETURNING id",
+                UUID.class,
+                wsA, aliceId
+        );
+
+        // Invalid notification_level rejected
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO channel_members (channel_id, user_id, workspace_id, notification_level) VALUES (?, ?, ?, 'LOUD')",
+                channelId, aliceId, wsA
+        )).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     private UUID insertUser(String email, String displayName) {
         return jdbc.queryForObject(
                 "INSERT INTO users (email, password_hash, display_name) VALUES (?, 'hashed-pw', ?) RETURNING id",

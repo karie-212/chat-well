@@ -8,6 +8,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -18,8 +19,11 @@ import vn.chatwell.channel.ChannelDtos.ChannelSummary;
 import vn.chatwell.channel.ChannelDtos.CreateChannelRequest;
 import vn.chatwell.channel.ChannelDtos.InviteChannelMemberRequest;
 import vn.chatwell.channel.ChannelDtos.MarkReadRequest;
+import vn.chatwell.channel.ChannelDtos.MarkUnreadRequest;
 import vn.chatwell.channel.ChannelDtos.OpenDmRequest;
 import vn.chatwell.channel.ChannelDtos.ReadStateResponse;
+import vn.chatwell.channel.ChannelDtos.UpdateChannelRequest;
+import vn.chatwell.channel.ChannelDtos.UpdateNotificationLevelRequest;
 
 @RestController
 @RequestMapping("/api")
@@ -94,6 +98,24 @@ public class ChannelController {
         channelService.archiveChannel(UUID.fromString(jwt.getSubject()), channelId);
     }
 
+    @PatchMapping("/channels/{channelId}")
+    public ChannelSummary updateChannel(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID channelId,
+            @Valid @RequestBody UpdateChannelRequest request
+    ) {
+        return channelService.updateChannelSettings(UUID.fromString(jwt.getSubject()), channelId, request);
+    }
+
+    @PatchMapping("/channels/{channelId}/notifications")
+    public ChannelSummary updateNotifications(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID channelId,
+            @Valid @RequestBody UpdateNotificationLevelRequest request
+    ) {
+        return channelService.updateNotificationLevel(UUID.fromString(jwt.getSubject()), channelId, request.level());
+    }
+
     @PostMapping("/channels/{channelId}/read")
     public ReadStateResponse markRead(
             @AuthenticationPrincipal Jwt jwt,
@@ -101,5 +123,14 @@ public class ChannelController {
             @Valid @RequestBody MarkReadRequest request
     ) {
         return channelService.markRead(UUID.fromString(jwt.getSubject()), channelId, request.seq());
+    }
+
+    @PostMapping("/channels/{channelId}/unread")
+    public ReadStateResponse markUnread(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID channelId,
+            @Valid @RequestBody MarkUnreadRequest request
+    ) {
+        return channelService.markUnreadFrom(UUID.fromString(jwt.getSubject()), channelId, request.fromSeq());
     }
 }

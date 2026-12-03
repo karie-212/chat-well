@@ -32,6 +32,15 @@ public class Channel {
     @Column(name = "dm_key")
     private String dmKey;
 
+    @Column
+    private String category;
+
+    @Column
+    private String topic;
+
+    @Column(name = "slowmode_seconds", nullable = false)
+    private int slowmodeSeconds = 0;
+
     @Column(name = "last_seq", nullable = false)
     private long lastSeq = 0;
 
@@ -48,6 +57,12 @@ public class Channel {
     }
 
     public static Channel createNamed(UUID workspaceId, ChannelKind kind, String name, UUID createdBy) {
+        return createNamed(workspaceId, kind, name, null, null, createdBy);
+    }
+
+    public static Channel createNamed(
+            UUID workspaceId, ChannelKind kind, String name, String category, String topic, UUID createdBy
+    ) {
         if (kind == ChannelKind.DM) {
             throw new IllegalArgumentException("Use createDm for DM channels");
         }
@@ -55,6 +70,8 @@ public class Channel {
         channel.workspaceId = workspaceId;
         channel.kind = kind;
         channel.name = name;
+        channel.category = normalizeOptional(category);
+        channel.topic = normalizeOptional(topic);
         channel.createdBy = createdBy;
         return channel;
     }
@@ -88,6 +105,18 @@ public class Channel {
         return dmKey;
     }
 
+    public String getCategory() {
+        return category;
+    }
+
+    public String getTopic() {
+        return topic;
+    }
+
+    public int getSlowmodeSeconds() {
+        return slowmodeSeconds;
+    }
+
     public long getLastSeq() {
         return lastSeq;
     }
@@ -104,7 +133,23 @@ public class Channel {
         return archivedAt;
     }
 
+    public void updateSettings(String category, String topic, Integer slowmodeSeconds) {
+        this.category = normalizeOptional(category);
+        this.topic = normalizeOptional(topic);
+        if (slowmodeSeconds != null) {
+            this.slowmodeSeconds = slowmodeSeconds;
+        }
+    }
+
     public void archive(Instant now) {
         this.archivedAt = now;
+    }
+
+    private static String normalizeOptional(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

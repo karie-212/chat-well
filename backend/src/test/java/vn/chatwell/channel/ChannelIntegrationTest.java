@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -17,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -41,9 +43,13 @@ class ChannelIntegrationTest {
     @Autowired
     private ChannelAccessGuard channelAccessGuard;
 
+    @Autowired
+    private StringRedisTemplate redisTemplate;
+
     @BeforeEach
     @AfterEach
     void cleanUp() {
+        jdbc.update("DELETE FROM messages");
         jdbc.update("DELETE FROM channel_members");
         jdbc.update("DELETE FROM channels");
         jdbc.update("DELETE FROM invites");
@@ -51,6 +57,10 @@ class ChannelIntegrationTest {
         jdbc.update("DELETE FROM workspaces");
         jdbc.update("DELETE FROM refresh_tokens");
         jdbc.update("DELETE FROM users");
+        var keys = redisTemplate.keys("chatwell:slowmode:*");
+        if (keys != null && !keys.isEmpty()) {
+            redisTemplate.delete(keys);
+        }
     }
 
     @Test
@@ -215,6 +225,102 @@ class ChannelIntegrationTest {
         mockMvc.perform(delete("/api/channels/" + firstDmId + "/members/me")
                         .header("Authorization", "Bearer " + aliceToken))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void channelSettingsNotificationLevelsMarkUnreadAndSlowmodeWorkEndToEnd() throws Exception {
+        String ownerToken = registerAndGetToken("ux-owner@example.com", "Owner");
+        String memberToken = registerAndGetToken("ux-member@example.com", "Member");
+        String workspaceId = createWorkspace(ownerToken, "UX Space", "ux-space");
+        addMemberViaInvite(ownerToken, memberToken, workspaceId);
+
+        MvcResult createdRes = mockMvc.perform(post("/api/workspaces/" + workspaceId + "/channels")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Engineering",
+                                  "kind": "PUBLIC",
+                                  "category": "Kỹ thuật",
+                                  "topic": "Trao đổi kỹ thuật"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.category").value("Kỹ thuật"))
+                .andExpect(jsonPath("$.topic").value("Trao đổi kỹ thuật"))
+                .andExpect(jsonPath("$.slowmodeSeconds").value(0))
+                .andExpect(jsonPath("$.notificationLevel").value("ALL"))
+                .andReturn();
+        String channelId = objectMapper.readTree(createdRes.getResponse().getContentAsString()).get("id").asText();
+
+        mockMvc.perform(post("/api/channels/" + channelId + "/join")
+                        .header("Authorization", "Bearer " + memberToken))
+                .andExpect(status().isOk());
+
+        // Member cannot edit channel settings; Owner can
+        mockMvc.perform(patch("/api/channels/" + channelId)
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"category\":\"Chung\",\"topic\":\"Mới\",\"slowmodeSeconds\":15}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/channels/" + channelId)
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"category\":\"Chung\",\"topic\":\"Hỏi đáp\",\"slowmodeSeconds\":15}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.category").value("Chung"))
+                .andExpect(jsonPath("$.topic").value("Hỏi đáp"))
+                .andExpect(jsonPath("$.slowmodeSeconds").value(15));
+
+        // Member updates notification level to MENTIONS_ONLY then NONE
+        mockMvc.perform(patch("/api/channels/" + channelId + "/notifications")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"level\":\"MENTIONS_ONLY\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.notificationLevel").value("MENTIONS_ONLY"));
+
+        // Slowmode: Member's 1st message succeeds, retry with same clientMsgId succeeds (idempotent), 2nd message gets 429
+        mockMvc.perform(post("/api/channels/" + channelId + "/messages")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientMsgId\":\"sm-1\",\"body\":\"First\"}"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/channels/" + channelId + "/messages")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientMsgId\":\"sm-1\",\"body\":\"First\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/channels/" + channelId + "/messages")
+                        .header("Authorization", "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientMsgId\":\"sm-2\",\"body\":\"Too fast\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("SLOWMODE_ACTIVE"));
+
+        // Owner bypasses slowmode
+        mockMvc.perform(post("/api/channels/" + channelId + "/messages")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientMsgId\":\"owner-1\",\"body\":\"Mod 1\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/channels/" + channelId + "/messages")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"clientMsgId\":\"owner-2\",\"body\":\"Mod 2\"}"))
+                .andExpect(status().isCreated());
+
+        // Mark unread from seq 2 -> lastReadSeq=1, unreadCount=2 (out of 3 messages)
+        mockMvc.perform(post("/api/channels/" + channelId + "/unread")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fromSeq\":2}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastReadSeq").value(1))
+                .andExpect(jsonPath("$.unreadCount").value(2));
     }
 
     private String registerAndGetToken(String email, String displayName) throws Exception {

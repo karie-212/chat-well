@@ -1,5 +1,6 @@
 package vn.chatwell.messaging;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -12,6 +13,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +44,7 @@ public class MessageService {
     private final WorkspaceMemberRepository workspaceMemberRepository;
     private final UserRepository userRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final StringRedisTemplate redisTemplate;
 
     public MessageService(
             MessageRepository messageRepository,
@@ -50,7 +53,8 @@ public class MessageService {
             ChannelAccessGuard channelAccessGuard,
             WorkspaceMemberRepository workspaceMemberRepository,
             UserRepository userRepository,
-            ApplicationEventPublisher eventPublisher
+            ApplicationEventPublisher eventPublisher,
+            StringRedisTemplate redisTemplate
     ) {
         this.messageRepository = messageRepository;
         this.channelRepository = channelRepository;
@@ -59,11 +63,12 @@ public class MessageService {
         this.workspaceMemberRepository = workspaceMemberRepository;
         this.userRepository = userRepository;
         this.eventPublisher = eventPublisher;
+        this.redisTemplate = redisTemplate;
     }
 
     @Transactional
     public SendResult sendMessage(UUID senderId, UUID channelId, SendMessageRequest request) {
-        channelAccessGuard.requireCanSend(senderId, channelId);
+        Channel channel = channelAccessGuard.requireCanSend(senderId, channelId);
 
         String clientMsgId = request.clientMsgId().trim();
         String body = request.body().trim();
@@ -89,6 +94,8 @@ public class MessageService {
         if (raced.isPresent()) {
             return new SendResult(toResponse(raced.get(), resolveDisplayName(senderId)), false);
         }
+
+        enforceSlowmodeIfNeeded(channel, senderId);
 
         long nextSeq = channelRepository.incrementAndGetSeq(channelId);
         Message saved = messageRepository.saveAndFlush(new Message(
@@ -221,6 +228,32 @@ public class MessageService {
             eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.DELETED, message.getChannelId(), response));
         }
         return response;
+    }
+
+    private void enforceSlowmodeIfNeeded(Channel channel, UUID senderId) {
+        int slowmodeSeconds = channel.getSlowmodeSeconds();
+        if (slowmodeSeconds <= 0) {
+            return;
+        }
+        boolean isModerator = workspaceMemberRepository
+                .findById(new WorkspaceMemberId(channel.getWorkspaceId(), senderId))
+                .map(WorkspaceMember::getRole)
+                .map(role -> role.canManageInvites())
+                .orElse(false);
+        if (isModerator) {
+            return;
+        }
+        String key = "chatwell:slowmode:" + channel.getId() + ":" + senderId;
+        Boolean acquired = redisTemplate.opsForValue().setIfAbsent(key, "1", Duration.ofSeconds(slowmodeSeconds));
+        if (!Boolean.TRUE.equals(acquired)) {
+            Long ttl = redisTemplate.getExpire(key);
+            long waitSec = ttl != null && ttl > 0 ? ttl : slowmodeSeconds;
+            throw new DomainException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "SLOWMODE_ACTIVE",
+                    "Chế độ chậm đang bật — vui lòng chờ " + waitSec + " giây"
+            );
+        }
     }
 
     private String resolveDisplayName(UUID userId) {

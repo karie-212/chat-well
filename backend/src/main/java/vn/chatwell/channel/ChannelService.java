@@ -17,6 +17,7 @@ import vn.chatwell.channel.ChannelDtos.ChannelSummary;
 import vn.chatwell.channel.ChannelDtos.CreateChannelRequest;
 import vn.chatwell.channel.ChannelDtos.DmPeer;
 import vn.chatwell.channel.ChannelDtos.ReadStateResponse;
+import vn.chatwell.channel.ChannelDtos.UpdateChannelRequest;
 import vn.chatwell.identity.User;
 import vn.chatwell.identity.UserRepository;
 import vn.chatwell.shared.domain.DomainException;
@@ -66,14 +67,15 @@ public class ChannelService {
 
         Channel channel;
         try {
-            channel = channelRepository.saveAndFlush(Channel.createNamed(workspaceId, request.kind(), name, actorId));
+            channel = channelRepository.saveAndFlush(Channel.createNamed(
+                    workspaceId, request.kind(), name, request.category(), request.topic(), actorId));
         } catch (DataIntegrityViolationException ex) {
             throw new DomainException(HttpStatus.CONFLICT, "CHANNEL_NAME_TAKEN", "Tên kênh đã tồn tại trong workspace");
         }
 
         channelMemberRepository.save(new ChannelMember(channel.getId(), actorId, workspaceId));
 
-        return toSummary(channel, 0L, true, null);
+        return toSummary(channel, 0L, NotificationLevel.ALL, true, null);
     }
 
     @Transactional
@@ -101,6 +103,7 @@ public class ChannelService {
         return toSummary(
                 channel,
                 membership.getLastReadSeq(),
+                membership.getNotificationLevel(),
                 true,
                 new DmPeer(peer.getId(), peer.getDisplayName(), peer.getEmail())
         );
@@ -137,6 +140,7 @@ public class ChannelService {
             ChannelMember member = memberships.get(channel.getId());
             boolean joined = member != null;
             long lastReadSeq = joined ? member.getLastReadSeq() : 0L;
+            NotificationLevel notificationLevel = joined ? member.getNotificationLevel() : NotificationLevel.ALL;
             DmPeer dmPeer = null;
             UUID peerId = dmPeerIds.get(channel.getId());
             if (peerId != null) {
@@ -145,7 +149,7 @@ public class ChannelService {
                     dmPeer = new DmPeer(peer.getId(), peer.getDisplayName(), peer.getEmail());
                 }
             }
-            return toSummary(channel, lastReadSeq, joined, dmPeer);
+            return toSummary(channel, lastReadSeq, notificationLevel, joined, dmPeer);
         }).toList();
     }
 
@@ -167,7 +171,7 @@ public class ChannelService {
                 .orElseGet(() -> channelMemberRepository.save(
                         new ChannelMember(channelId, actorId, channel.getWorkspaceId())));
 
-        return toSummary(channel, member.getLastReadSeq(), true, null);
+        return toSummary(channel, member.getLastReadSeq(), member.getNotificationLevel(), true, null);
     }
 
     @Transactional
@@ -215,6 +219,44 @@ public class ChannelService {
     }
 
     @Transactional
+    public ChannelSummary updateChannelSettings(UUID actorId, UUID channelId, UpdateChannelRequest request) {
+        Channel channel = channelRepository.findById(channelId)
+                .orElseThrow(() -> new DomainException(HttpStatus.NOT_FOUND, "CHANNEL_NOT_FOUND", "Không tìm thấy kênh"));
+
+        WorkspaceMember actor = requireActiveWorkspaceMember(channel.getWorkspaceId(), actorId);
+        if (!actor.getRole().canManageInvites()) {
+            throw new DomainException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Chỉ OWNER hoặc ADMIN mới được chỉnh cài đặt kênh");
+        }
+        if (channel.getKind() == ChannelKind.DM) {
+            throw new DomainException(HttpStatus.BAD_REQUEST, "CANNOT_UPDATE_DM", "Không thể chỉnh cài đặt kênh DM");
+        }
+        if (channel.getArchivedAt() != null) {
+            throw new DomainException(HttpStatus.CONFLICT, "CHANNEL_ARCHIVED", "Kênh đã được lưu trữ");
+        }
+
+        channel.updateSettings(request.category(), request.topic(), request.slowmodeSeconds());
+        channel = channelRepository.saveAndFlush(channel);
+
+        ChannelMember member = channelMemberRepository.findById(new ChannelMemberId(channelId, actorId)).orElse(null);
+        boolean joined = member != null;
+        long lastReadSeq = joined ? member.getLastReadSeq() : 0L;
+        NotificationLevel level = joined ? member.getNotificationLevel() : NotificationLevel.ALL;
+        return toSummary(channel, lastReadSeq, level, joined, null);
+    }
+
+    @Transactional
+    public ChannelSummary updateNotificationLevel(UUID actorId, UUID channelId, NotificationLevel level) {
+        Channel channel = channelAccessGuard.requireCanAccess(actorId, channelId);
+        ChannelMember member = channelMemberRepository.findById(new ChannelMemberId(channelId, actorId))
+                .orElseThrow(() -> new DomainException(HttpStatus.FORBIDDEN, "NOT_CHANNEL_MEMBER", "Bạn chưa tham gia kênh này"));
+        member.setNotificationLevel(level);
+        channelMemberRepository.saveAndFlush(member);
+
+        DmPeer dmPeer = resolveDmPeer(channel, actorId);
+        return toSummary(channel, member.getLastReadSeq(), member.getNotificationLevel(), true, dmPeer);
+    }
+
+    @Transactional
     public ReadStateResponse markRead(UUID actorId, UUID channelId, long seq) {
         Channel channel = channelAccessGuard.requireCanAccess(actorId, channelId);
         Long updatedReadSeq = channelMemberRepository.markReadUpTo(channelId, actorId, Math.max(0L, seq));
@@ -222,6 +264,30 @@ public class ChannelService {
         long channelLastSeq = Math.max(channel.getLastSeq(), lastReadSeq);
         long unreadCount = Math.max(0L, channelLastSeq - lastReadSeq);
         return new ReadStateResponse(channelId, lastReadSeq, channelLastSeq, unreadCount);
+    }
+
+    @Transactional
+    public ReadStateResponse markUnreadFrom(UUID actorId, UUID channelId, long fromSeq) {
+        Channel channel = channelAccessGuard.requireCanAccess(actorId, channelId);
+        long targetLastRead = Math.max(0L, fromSeq - 1);
+        Long updatedReadSeq = channelMemberRepository.setLastReadSeq(channelId, actorId, targetLastRead);
+        long lastReadSeq = updatedReadSeq != null ? updatedReadSeq : 0L;
+        long channelLastSeq = Math.max(channel.getLastSeq(), lastReadSeq);
+        long unreadCount = Math.max(0L, channelLastSeq - lastReadSeq);
+        return new ReadStateResponse(channelId, lastReadSeq, channelLastSeq, unreadCount);
+    }
+
+    private DmPeer resolveDmPeer(Channel channel, UUID selfId) {
+        if (channel.getKind() != ChannelKind.DM || channel.getDmKey() == null) {
+            return null;
+        }
+        UUID peerId = extractPeerId(channel.getDmKey(), selfId);
+        if (peerId == null) {
+            return null;
+        }
+        return userRepository.findById(peerId)
+                .map(peer -> new DmPeer(peer.getId(), peer.getDisplayName(), peer.getEmail()))
+                .orElse(null);
     }
 
     private Channel createDmChannel(UUID workspaceId, String dmKey, UUID actorId, UUID targetUserId) {
@@ -245,15 +311,26 @@ public class ChannelService {
                         HttpStatus.FORBIDDEN, "NOT_WORKSPACE_MEMBER", "Bạn không thuộc workspace này"));
     }
 
-    private static ChannelSummary toSummary(Channel channel, long lastReadSeq, boolean joined, DmPeer dmPeer) {
+    private static ChannelSummary toSummary(
+            Channel channel,
+            long lastReadSeq,
+            NotificationLevel notificationLevel,
+            boolean joined,
+            DmPeer dmPeer
+    ) {
         long unread = joined ? Math.max(0L, channel.getLastSeq() - lastReadSeq) : 0L;
         return new ChannelSummary(
                 channel.getId(),
                 channel.getWorkspaceId(),
                 channel.getKind(),
                 channel.getName(),
+                channel.getCategory(),
+                channel.getTopic(),
+                channel.getSlowmodeSeconds(),
                 channel.getLastSeq(),
+                lastReadSeq,
                 unread,
+                notificationLevel,
                 joined,
                 channel.getArchivedAt(),
                 dmPeer

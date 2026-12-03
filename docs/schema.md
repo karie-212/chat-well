@@ -30,13 +30,14 @@
 - `CHECK (max_uses > 0)`, `CHECK (used_count >= 0 AND used_count <= max_uses)`. Tăng lượt dùng bằng `UPDATE ... SET used_count = used_count + 1 WHERE used_count < max_uses AND expires_at > now() AND revoked_at IS NULL`.
 
 ## Kênh
-**channels**: id, workspace_id, kind (PUBLIC, PRIVATE, DM), name, dm_key, last_seq, created_by, created_at, archived_at.
+**channels**: id, workspace_id, kind (PUBLIC, PRIVATE, DM), name, dm_key, category (nullable, 1–50 ký tự, thêm ở V5), topic (nullable, ≤ 200 ký tự, thêm ở V5), slowmode_seconds (int mặc định 0, 0–21600 giây, thêm ở V5), last_seq, created_by, created_at, archived_at.
 - `UNIQUE (workspace_id, id)` (làm đích cho FK kép).
 - `UNIQUE (workspace_id, lower(name)) WHERE kind <> 'DM'`.
 - `UNIQUE (workspace_id, dm_key) WHERE kind = 'DM'`. `dm_key` = hai user id sắp theo thứ tự nhỏ-lớn, nối bằng dấu `:`.
 - `CHECK ((kind = 'DM') = (name IS NULL))`, `CHECK ((kind = 'DM') = (dm_key IS NOT NULL))`, `CHECK (last_seq >= 0)`.
+- `CHECK (kind <> 'DM' OR (category IS NULL AND topic IS NULL AND slowmode_seconds = 0))`.
 
-**channel_members**: PK (channel_id, user_id), workspace_id, last_read_seq, muted, joined_at.
+**channel_members**: PK (channel_id, user_id), workspace_id, last_read_seq, muted, notification_level (`ALL`, `MENTIONS_ONLY`, `NONE`, mặc định `ALL`, thêm ở V5 — đồng bộ với `muted`), joined_at.
 - FK `(workspace_id, channel_id)` → `channels (workspace_id, id)`; FK `(workspace_id, user_id)` → `workspace_members (workspace_id, user_id)`.
 - `CHECK (last_read_seq >= 0)`. Index `(user_id)` cho "kênh của tôi".
 
