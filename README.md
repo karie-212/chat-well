@@ -111,8 +111,9 @@ npm run build
 | 0 | Nền móng, `ProblemDetail`, Testcontainers, CI | Hoàn thành | [phase-0.md](docs/learn/phase-0.md) |
 | 1 | Danh tính (`V1`, JWT, xoay refresh token theo `family_id`) | Hoàn thành | [phase-1.md](docs/learn/phase-1.md) |
 | 2 | Workspace (`V2`, phân quyền, lời mời nguyên tử) | Hoàn thành | [phase-2.md](docs/learn/phase-2.md) |
-| 3 | Kênh chat (`V3`, `PUBLIC`/`PRIVATE`/`DM`, `ChannelAccessGuard`) | Tiếp theo | — |
-| 4–6 | Gửi tin theo `seq`, Realtime STOMP + Redis Pub/Sub, đồng bộ sau nối lại & Presence | Chưa làm | — |
+| 3 | Kênh chat (`V3`, `PUBLIC`/`PRIVATE`/`DM`, `ChannelAccessGuard`) | Hoàn thành | [phase-3.md](docs/learn/phase-3.md) |
+| 4 | Gửi tin qua REST (`V4`, `seq` nguyên tử, idempotent `client_msg_id`) | Tiếp theo | — |
+| 5–6 | Realtime STOMP + Redis Pub/Sub, đồng bộ sau nối lại & Presence | Chưa làm | — |
 | 7–11 | Thread, File/Avatar MinIO, Outbox & Web Push, Search tiếng Việt, Moderation | Chưa làm | — |
 | 12–13 | Đăng nhập Google/GitHub OAuth2, Nền tảng Đăng bài (Posts/Forum) | Chưa làm | — |
 | 14 | Đo tải k6, Rate Limit Redis, Observability, chạy đa node sau Load Balancer | Chưa làm | — |
