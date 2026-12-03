@@ -7,7 +7,7 @@ import { getAccessToken, refreshAccessToken } from "../api/httpClient";
 export type ConnectionState = "disconnected" | "connecting" | "connected";
 
 export interface MessageRealtimeEvent {
-  kind: "CREATED" | "EDITED" | "DELETED";
+  kind: "CREATED" | "EDITED" | "DELETED" | "REACTIONS_UPDATED" | "PIN_UPDATED";
   channelId: string;
   message: ChatMessage;
 }

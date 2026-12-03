@@ -155,6 +155,20 @@ class RealtimeIntegrationTest {
         assertThat(edited.kind()).isEqualTo(MessageEvent.Kind.EDITED);
         assertThat(edited.message().body()).isEqualTo("Edited realtime");
 
+        // 3b. Alice reacts and pins message 1 -> Bob receives REACTIONS_UPDATED and PIN_UPDATED
+        exchangeAuth(aliceToken, HttpMethod.PUT, "/api/messages/" + msg1Id + "/reactions/👍", null);
+        MessageEvent reacted = bobEvents.poll(5, TimeUnit.SECONDS);
+        assertThat(reacted).isNotNull();
+        assertThat(reacted.kind()).isEqualTo(MessageEvent.Kind.REACTIONS_UPDATED);
+        assertThat(reacted.message().reactions()).hasSize(1);
+        assertThat(reacted.message().reactions().getFirst().emoji()).isEqualTo("👍");
+
+        exchangeAuth(aliceToken, HttpMethod.POST, "/api/channels/" + channelId + "/pins/" + msg1Id, null);
+        MessageEvent pinned = bobEvents.poll(5, TimeUnit.SECONDS);
+        assertThat(pinned).isNotNull();
+        assertThat(pinned.kind()).isEqualTo(MessageEvent.Kind.PIN_UPDATED);
+        assertThat(pinned.message().pinned()).isTrue();
+
         // 4. Alice deletes message 1 -> Bob receives DELETED
         exchangeAuth(aliceToken, HttpMethod.DELETE, "/api/messages/" + msg1Id, null);
         MessageEvent deleted = bobEvents.poll(5, TimeUnit.SECONDS);

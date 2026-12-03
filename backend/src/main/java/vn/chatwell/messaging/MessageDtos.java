@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import vn.chatwell.messaging.InteractionDtos.ReactionSummary;
 
 public final class MessageDtos {
 
@@ -20,15 +21,25 @@ public final class MessageDtos {
             @Size(min = 1, max = 4000, message = "Tin nhắn tối đa 4000 ký tự")
             String body,
 
-            UUID parentId
+            UUID parentId,
+
+            List<UUID> mentionedUserIds
     ) {
+        public SendMessageRequest(String clientMsgId, String body, UUID parentId) {
+            this(clientMsgId, body, parentId, null);
+        }
     }
 
     public record EditMessageRequest(
             @NotBlank(message = "Nội dung tin nhắn không được trống")
             @Size(min = 1, max = 4000, message = "Tin nhắn tối đa 4000 ký tự")
-            String body
+            String body,
+
+            List<UUID> mentionedUserIds
     ) {
+        public EditMessageRequest(String body) {
+            this(body, null);
+        }
     }
 
     public record MessageResponse(
@@ -42,8 +53,32 @@ public final class MessageDtos {
             String clientMsgId,
             Instant editedAt,
             Instant deletedAt,
-            Instant createdAt
+            Instant createdAt,
+            long replyCount,
+            Instant lastReplyAt,
+            List<ReactionSummary> reactions,
+            List<UUID> mentionedUserIds,
+            boolean pinned,
+            boolean bookmarked
     ) {
+        public MessageResponse(
+                UUID id,
+                UUID channelId,
+                long seq,
+                UUID senderId,
+                String senderDisplayName,
+                String body,
+                UUID parentId,
+                String clientMsgId,
+                Instant editedAt,
+                Instant deletedAt,
+                Instant createdAt
+        ) {
+            this(
+                    id, channelId, seq, senderId, senderDisplayName, body, parentId, clientMsgId,
+                    editedAt, deletedAt, createdAt, 0L, null, List.of(), List.of(), false, false
+            );
+        }
     }
 
     public record MessagePageResponse(

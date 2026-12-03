@@ -42,7 +42,7 @@ chat-well/
 │   │   ├── notification/   # Transactional outbox, thông báo, Web Push
 │   │   ├── moderation/     # Webhook BOT, report, block, audit log append-only
 │   │   └── shared/         # DomainException, GlobalExceptionHandler (ProblemDetail)
-│   └── src/main/resources/db/migration/   # Flyway migrations (V1 .. V9)
+│   └── src/main/resources/db/migration/   # Flyway migrations (V1 .. V12)
 ├── frontend/
 │   └── src/
 │       ├── features/       # UI chia theo nghiệp vụ (auth, workspace, channel, chat, ...)
@@ -115,7 +115,8 @@ npm run build
 | 4 | Gửi tin qua REST (`V4`, `seq` nguyên tử, idempotent `client_msg_id`) | Hoàn thành | [phase-4.md](docs/learn/phase-4.md) |
 | 5 | Realtime STOMP + Redis Pub/Sub & Optimistic UI | Hoàn thành | [phase-5.md](docs/learn/phase-5.md) |
 | 6 | Đồng bộ sau nối lại, trạng thái đọc, Typing & Online Presence | Hoàn thành | [phase-6.md](docs/learn/phase-6.md) |
-| 7 | Thread, Reaction, Mention, Pin & Bookmark (`V5`) | Tiếp theo | — |
-| 8–11 | File/Avatar MinIO, Outbox & Web Push, Search tiếng Việt, Moderation | Chưa làm | — |
-| 12–13 | Đăng nhập Google/GitHub OAuth2, Nền tảng Đăng bài (Posts/Forum) | Chưa làm | — |
+| 7 | Thread, Reaction, Mention, Pin & Bookmark (`V6`) | Hoàn thành | [phase-7.md](docs/learn/phase-7.md) |
+| 8 | File & Avatar MinIO (`V7`, Presigned URL, xác minh SHA-256) | Tiếp theo | — |
+| 9–11 | Outbox & Web Push (`V8`), Search tiếng Việt & Hẹn giờ (`V9`), Moderation (`V10`) | Chưa làm | — |
+| 12–13 | Đăng nhập Google/GitHub OAuth2 (`V11`), Nền tảng Đăng bài Posts/Forum (`V12`) | Chưa làm | — |
 | 14 | Đo tải k6, Rate Limit Redis, Observability, chạy đa node sau Load Balancer | Chưa làm | — |

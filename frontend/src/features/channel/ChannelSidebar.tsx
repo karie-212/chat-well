@@ -184,7 +184,7 @@ export function ChannelSidebar({
         <button
           type="button"
           onClick={onOpenQuickSwitcher}
-          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] border border-[var(--color-border-default)] bg-[var(--color-neutral-50)] px-2.5 py-1.5 text-[12.5px] text-[var(--color-text-muted)] transition hover:border-[var(--color-border-focus)] hover:text-[var(--color-text-primary)]"
+          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] bg-[var(--color-neutral-100)] px-2.5 py-1.5 text-[12.5px] text-[var(--color-text-muted)] transition hover:bg-[var(--color-neutral-200)] hover:text-[var(--color-text-primary)]"
         >
           <span className="flex items-center gap-1.5 truncate">
             <Search size={13} className="shrink-0" />

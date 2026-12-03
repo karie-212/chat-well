@@ -283,10 +283,10 @@ export function PresenceStatusMenu({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => setCustomEmoji(selected ? "" : em)}
-                    className={`flex h-7 w-7 cursor-pointer select-none items-center justify-center rounded-[6px] border text-[14px] transition-colors duration-120 ${
+                    className={`flex h-7 w-7 cursor-pointer select-none items-center justify-center rounded-[6px] text-[14px] transition-colors duration-120 ${
                       selected
-                        ? "border-[var(--color-action-primary)] bg-[var(--color-brand-soft)] active:opacity-80"
-                        : "border-transparent hover:bg-[var(--color-neutral-100)] focus-visible:border-[var(--color-border-focus)] focus-visible:bg-[var(--color-neutral-100)] active:bg-[var(--color-neutral-200)]"
+                        ? "bg-[var(--color-action-primary)]/15 active:opacity-80"
+                        : "hover:bg-[var(--color-neutral-100)] focus-visible:bg-[var(--color-neutral-100)] active:bg-[var(--color-neutral-200)]"
                     }`}
                   >
                     {em}
