@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.chatwell.channel.Channel;
 import vn.chatwell.channel.ChannelAccessGuard;
+import vn.chatwell.channel.ChannelMemberRepository;
 import vn.chatwell.channel.ChannelRepository;
 import vn.chatwell.identity.User;
 import vn.chatwell.identity.UserRepository;
@@ -36,6 +37,7 @@ public class MessageService {
 
     private final MessageRepository messageRepository;
     private final ChannelRepository channelRepository;
+    private final ChannelMemberRepository channelMemberRepository;
     private final ChannelAccessGuard channelAccessGuard;
     private final WorkspaceMemberRepository workspaceMemberRepository;
     private final UserRepository userRepository;
@@ -44,6 +46,7 @@ public class MessageService {
     public MessageService(
             MessageRepository messageRepository,
             ChannelRepository channelRepository,
+            ChannelMemberRepository channelMemberRepository,
             ChannelAccessGuard channelAccessGuard,
             WorkspaceMemberRepository workspaceMemberRepository,
             UserRepository userRepository,
@@ -51,6 +54,7 @@ public class MessageService {
     ) {
         this.messageRepository = messageRepository;
         this.channelRepository = channelRepository;
+        this.channelMemberRepository = channelMemberRepository;
         this.channelAccessGuard = channelAccessGuard;
         this.workspaceMemberRepository = workspaceMemberRepository;
         this.userRepository = userRepository;
@@ -95,6 +99,7 @@ public class MessageService {
                 request.parentId(),
                 clientMsgId
         ));
+        channelMemberRepository.markReadUpTo(channelId, senderId, nextSeq);
 
         MessageResponse response = toResponse(saved, resolveDisplayName(senderId));
         eventPublisher.publishEvent(new MessageEvent(MessageEvent.Kind.CREATED, channelId, response));

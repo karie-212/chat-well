@@ -1,5 +1,6 @@
 package vn.chatwell.channel;
 
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -50,6 +51,20 @@ public final class ChannelDtos {
             boolean joined,
             Instant archivedAt,
             DmPeer dmPeer
+    ) {
+    }
+
+    public record MarkReadRequest(
+            @Min(value = 0, message = "seq phải lớn hơn hoặc bằng 0")
+            long seq
+    ) {
+    }
+
+    public record ReadStateResponse(
+            UUID channelId,
+            long lastReadSeq,
+            long channelLastSeq,
+            long unreadCount
     ) {
     }
 }

@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.chatwell.channel.ChannelDtos.ChannelSummary;
 import vn.chatwell.channel.ChannelDtos.CreateChannelRequest;
 import vn.chatwell.channel.ChannelDtos.DmPeer;
+import vn.chatwell.channel.ChannelDtos.ReadStateResponse;
 import vn.chatwell.identity.User;
 import vn.chatwell.identity.UserRepository;
 import vn.chatwell.shared.domain.DomainException;
@@ -211,6 +212,16 @@ public class ChannelService {
             channel.archive(Instant.now());
             channelRepository.save(channel);
         }
+    }
+
+    @Transactional
+    public ReadStateResponse markRead(UUID actorId, UUID channelId, long seq) {
+        Channel channel = channelAccessGuard.requireCanAccess(actorId, channelId);
+        Long updatedReadSeq = channelMemberRepository.markReadUpTo(channelId, actorId, Math.max(0L, seq));
+        long lastReadSeq = updatedReadSeq != null ? updatedReadSeq : 0L;
+        long channelLastSeq = Math.max(channel.getLastSeq(), lastReadSeq);
+        long unreadCount = Math.max(0L, channelLastSeq - lastReadSeq);
+        return new ReadStateResponse(channelId, lastReadSeq, channelLastSeq, unreadCount);
     }
 
     private Channel createDmChannel(UUID workspaceId, String dmKey, UUID actorId, UUID targetUserId) {

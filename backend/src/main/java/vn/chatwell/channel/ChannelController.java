@@ -17,7 +17,9 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.chatwell.channel.ChannelDtos.ChannelSummary;
 import vn.chatwell.channel.ChannelDtos.CreateChannelRequest;
 import vn.chatwell.channel.ChannelDtos.InviteChannelMemberRequest;
+import vn.chatwell.channel.ChannelDtos.MarkReadRequest;
 import vn.chatwell.channel.ChannelDtos.OpenDmRequest;
+import vn.chatwell.channel.ChannelDtos.ReadStateResponse;
 
 @RestController
 @RequestMapping("/api")
@@ -90,5 +92,14 @@ public class ChannelController {
             @PathVariable UUID channelId
     ) {
         channelService.archiveChannel(UUID.fromString(jwt.getSubject()), channelId);
+    }
+
+    @PostMapping("/channels/{channelId}/read")
+    public ReadStateResponse markRead(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID channelId,
+            @Valid @RequestBody MarkReadRequest request
+    ) {
+        return channelService.markRead(UUID.fromString(jwt.getSubject()), channelId, request.seq());
     }
 }
