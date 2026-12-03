@@ -13,9 +13,11 @@ import vn.chatwell.messaging.MessageDtos.SendMessageRequest;
 public class MessageStompController {
 
     private final MessageService messageService;
+    private final TypingService typingService;
 
-    public MessageStompController(MessageService messageService) {
+    public MessageStompController(MessageService messageService, TypingService typingService) {
         this.messageService = messageService;
+        this.typingService = typingService;
     }
 
     @MessageMapping("/channels/{channelId}/messages")
@@ -25,5 +27,13 @@ public class MessageStompController {
             Principal principal
     ) {
         messageService.sendMessage(UUID.fromString(principal.getName()), channelId, request);
+    }
+
+    @MessageMapping("/channels/{channelId}/typing")
+    public void notifyTyping(
+            @DestinationVariable UUID channelId,
+            Principal principal
+    ) {
+        typingService.notifyTyping(UUID.fromString(principal.getName()), channelId);
     }
 }

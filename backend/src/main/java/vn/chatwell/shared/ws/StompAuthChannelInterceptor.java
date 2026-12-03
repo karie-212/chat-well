@@ -19,21 +19,35 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.stereotype.Component;
 import vn.chatwell.channel.ChannelAccessGuard;
 import vn.chatwell.shared.domain.DomainException;
+import vn.chatwell.workspace.WorkspaceMemberId;
+import vn.chatwell.workspace.WorkspaceMemberRepository;
+import vn.chatwell.workspace.WorkspaceRepository;
 
 @Component
 public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
     private static final Pattern TOPIC_CHANNEL_PATTERN =
-            Pattern.compile("^/topic/channels/([0-9a-fA-F-]{36})$");
+            Pattern.compile("^/topic/channels/([0-9a-fA-F-]{36})(?:/typing)?$");
+    private static final Pattern TOPIC_WORKSPACE_PRESENCE_PATTERN =
+            Pattern.compile("^/topic/workspaces/([0-9a-fA-F-]{36})/presence$");
     private static final Pattern SEND_CHANNEL_PATTERN =
             Pattern.compile("^/app/channels/([0-9a-fA-F-]{36})/(messages|typing)$");
 
     private final JwtDecoder jwtDecoder;
     private final ChannelAccessGuard channelAccessGuard;
+    private final WorkspaceRepository workspaceRepository;
+    private final WorkspaceMemberRepository workspaceMemberRepository;
 
-    public StompAuthChannelInterceptor(JwtDecoder jwtDecoder, ChannelAccessGuard channelAccessGuard) {
+    public StompAuthChannelInterceptor(
+            JwtDecoder jwtDecoder,
+            ChannelAccessGuard channelAccessGuard,
+            WorkspaceRepository workspaceRepository,
+            WorkspaceMemberRepository workspaceMemberRepository
+    ) {
         this.jwtDecoder = jwtDecoder;
         this.channelAccessGuard = channelAccessGuard;
+        this.workspaceRepository = workspaceRepository;
+        this.workspaceMemberRepository = workspaceMemberRepository;
     }
 
     @Override
@@ -88,6 +102,17 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
                 channelAccessGuard.requireCanAccess(userId, channelId);
             } catch (DomainException ex) {
                 throw new MessagingException("Forbidden channel subscription");
+            }
+        } else if (destination.startsWith("/topic/workspaces/")) {
+            Matcher matcher = TOPIC_WORKSPACE_PRESENCE_PATTERN.matcher(destination);
+            if (!matcher.matches()) {
+                throw new MessagingException("Invalid workspace subscription destination");
+            }
+            UUID workspaceId = UUID.fromString(matcher.group(1));
+            boolean active = workspaceRepository.findByIdAndDeletedAtIsNull(workspaceId).isPresent();
+            boolean member = active && workspaceMemberRepository.existsById(new WorkspaceMemberId(workspaceId, userId));
+            if (!member) {
+                throw new MessagingException("Forbidden workspace subscription");
             }
         }
     }
