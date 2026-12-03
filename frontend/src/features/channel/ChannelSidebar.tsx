@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AtSign, Hash, Lock, Plus, Settings, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "../../shared/api/httpClient";
+import { Select } from "../../shared/ui/Select";
 import type { MemberSummary } from "../workspace/workspaceApi";
 import {
   createChannel,
@@ -85,7 +86,7 @@ export function ChannelSidebar({
         <button
           type="button"
           onClick={() => onSelectChannel(null)}
-          className="truncate text-left text-[15px] font-semibold text-[var(--color-text-primary)] hover:text-[var(--color-action-primary)]"
+          className="truncate rounded-[6px] px-1.5 py-1 text-left text-[15px] font-semibold text-[var(--color-text-primary)] transition hover:bg-[var(--color-neutral-100)]"
         >
           {workspaceName}
         </button>
@@ -114,14 +115,15 @@ export function ChannelSidebar({
             className="cw-field cw-field--sm"
           />
           <div className="flex items-center gap-2">
-            <select
+            <Select
               value={kind}
-              onChange={(e) => setKind(e.target.value as "PUBLIC" | "PRIVATE")}
-              className="cw-field cw-field--sm flex-1"
-            >
-              <option value="PUBLIC">Công khai</option>
-              <option value="PRIVATE">Riêng tư</option>
-            </select>
+              onChange={(val) => setKind(val as "PUBLIC" | "PRIVATE")}
+              options={[
+                { value: "PUBLIC", label: "Công khai" },
+                { value: "PRIVATE", label: "Riêng tư" },
+              ]}
+              className="flex-1"
+            />
             <button
               type="submit"
               disabled={createMutation.isPending}
@@ -240,23 +242,17 @@ export function ChannelSidebar({
 
           {otherMembers.length > 0 && (
             <div className="mt-2 px-1">
-              <select
-                defaultValue=""
-                onChange={(e) => {
-                  if (e.target.value) {
-                    dmMutation.mutate(e.target.value);
-                    e.target.value = "";
-                  }
+              <Select
+                value=""
+                placeholder="+ Nhắn tin với thành viên..."
+                options={otherMembers.map((m) => ({
+                  value: m.userId,
+                  label: m.displayName,
+                }))}
+                onChange={(userId) => {
+                  if (userId) dmMutation.mutate(userId);
                 }}
-                className="cw-field cw-field--sm"
-              >
-                <option value="">+ Nhắn tin với thành viên...</option>
-                {otherMembers.map((m) => (
-                  <option key={m.userId} value={m.userId}>
-                    {m.displayName}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           )}
         </div>

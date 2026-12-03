@@ -36,8 +36,9 @@
   --color-brand-soft-fg: #2563eb;
   --color-avatar-bg: #f1f5f9;
   --color-avatar-fg: #475569;
-  --color-focus-ring: #93c5fd;
-  --color-focus-shadow: #bfdbfe;
+  --color-border-focus: #9ca3af;
+  --color-focus-ring: #d1d5db;
+  --color-focus-shadow: rgba(17, 24, 39, 0.07);
 
   --font-sans: Inter, system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
@@ -83,8 +84,9 @@
   --color-brand-soft-fg: #60a5fa;
   --color-avatar-bg: rgba(59, 130, 246, 0.2);
   --color-avatar-fg: #93c5fd;
-  --color-focus-ring: #60a5fa;
-  --color-focus-shadow: rgba(96, 165, 250, 0.35);
+  --color-border-focus: #52525b;
+  --color-focus-ring: #52525b;
+  --color-focus-shadow: rgba(255, 255, 255, 0.08);
 }
 
 * {
@@ -123,6 +125,13 @@ body {
 code,
 pre {
   font-family: var(--font-mono);
+}
+
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
 }
 
 .cw-btn {
@@ -234,8 +243,12 @@ pre {
   font-size: 13px;
 }
 
+.cw-field:hover:not(:disabled) {
+  border-color: var(--color-border-focus);
+}
+
 .cw-field:focus {
-  border-color: var(--color-action-primary);
+  border-color: var(--color-border-focus);
   box-shadow: 0 0 0 3px var(--color-focus-shadow);
   outline: none;
 }

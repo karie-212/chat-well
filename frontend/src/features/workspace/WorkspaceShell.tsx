@@ -19,6 +19,7 @@ import {
 import { useState, type FormEvent } from "react";
 import { ApiError } from "../../shared/api/httpClient";
 import { useTheme } from "../../shared/hooks/useTheme";
+import { Select } from "../../shared/ui/Select";
 import { useAuth } from "../auth/AuthContext";
 import {
   archiveChannel,
@@ -252,7 +253,7 @@ export function WorkspaceShell() {
             setSelectedChannelId(null);
             setShowCreate((v) => !v);
           }}
-          className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-dashed border-[var(--color-border-input)] bg-transparent text-[var(--color-text-muted)] transition hover:border-[var(--color-action-primary)] hover:text-[var(--color-action-primary)]"
+          className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-dashed border-[var(--color-border-input)] bg-transparent text-[var(--color-text-muted)] transition hover:border-[var(--color-border-focus)] hover:bg-[var(--color-neutral-100)] hover:text-[var(--color-text-primary)]"
         >
           <Plus size={18} />
         </button>
@@ -336,28 +337,25 @@ export function WorkspaceShell() {
             {activeChannel && activeChannel.kind !== "DM" && (
               <>
                 {!activeChannel.archivedAt && (
-                  <select
-                    defaultValue=""
-                    onChange={(e) => {
-                      if (e.target.value) {
+                  <Select
+                    value=""
+                    placeholder="+ Thêm thành viên..."
+                    className="w-44"
+                    options={(membersQuery.data ?? [])
+                      .filter((m) => m.userId !== user?.id)
+                      .map((m) => ({
+                        value: m.userId,
+                        label: m.displayName,
+                      }))}
+                    onChange={(userId) => {
+                      if (userId) {
                         inviteChannelMutation.mutate({
                           channelId: activeChannel.id,
-                          userId: e.target.value,
+                          userId,
                         });
-                        e.target.value = "";
                       }
                     }}
-                    className="cw-field cw-field--sm !w-44"
-                  >
-                    <option value="">+ Thêm thành viên...</option>
-                    {(membersQuery.data ?? [])
-                      .filter((m) => m.userId !== user?.id)
-                      .map((m) => (
-                        <option key={m.userId} value={m.userId}>
-                          {m.displayName}
-                        </option>
-                      ))}
-                  </select>
+                  />
                 )}
 
                 {canManageInvites && !activeChannel.archivedAt && (
@@ -535,19 +533,20 @@ export function WorkspaceShell() {
                             </div>
                           </div>
                           {activeWorkspace.role === "OWNER" && member.role !== "OWNER" ? (
-                            <select
+                            <Select
                               value={member.role}
-                              onChange={(e) =>
+                              className="w-28"
+                              options={[
+                                { value: "MEMBER", label: "MEMBER" },
+                                { value: "ADMIN", label: "ADMIN" },
+                              ]}
+                              onChange={(role) =>
                                 roleMutation.mutate({
                                   userId: member.userId,
-                                  role: e.target.value as "ADMIN" | "MEMBER",
+                                  role: role as "ADMIN" | "MEMBER",
                                 })
                               }
-                              className="cw-field cw-field--sm !w-28"
-                            >
-                              <option value="MEMBER">MEMBER</option>
-                              <option value="ADMIN">ADMIN</option>
-                            </select>
+                            />
                           ) : (
                             <span
                               className={`cw-badge ${
@@ -574,14 +573,15 @@ export function WorkspaceShell() {
                           <label className="mb-1 block text-[12px] font-medium text-[var(--color-text-secondary)]">
                             Vai trò
                           </label>
-                          <select
+                          <Select
                             value={inviteRole}
-                            onChange={(e) => setInviteRole(e.target.value as "MEMBER" | "ADMIN")}
-                            className="cw-field cw-field--sm !w-28"
-                          >
-                            <option value="MEMBER">MEMBER</option>
-                            <option value="ADMIN">ADMIN</option>
-                          </select>
+                            className="w-28"
+                            options={[
+                              { value: "MEMBER", label: "MEMBER" },
+                              { value: "ADMIN", label: "ADMIN" },
+                            ]}
+                            onChange={(val) => setInviteRole(val as "MEMBER" | "ADMIN")}
+                          />
                         </div>
                         <div>
                           <label className="mb-1 block text-[12px] font-medium text-[var(--color-text-secondary)]">
