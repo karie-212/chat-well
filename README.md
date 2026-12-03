@@ -113,8 +113,8 @@ npm run build
 | 2 | Workspace (`V2`, phân quyền, lời mời nguyên tử) | Hoàn thành | [phase-2.md](docs/learn/phase-2.md) |
 | 3 | Kênh chat (`V3`, `PUBLIC`/`PRIVATE`/`DM`, `ChannelAccessGuard`) | Hoàn thành | [phase-3.md](docs/learn/phase-3.md) |
 | 4 | Gửi tin qua REST (`V4`, `seq` nguyên tử, idempotent `client_msg_id`) | Hoàn thành | [phase-4.md](docs/learn/phase-4.md) |
-| 5 | Realtime STOMP + Redis Pub/Sub & Optimistic UI | Tiếp theo | — |
-| 6 | Đồng bộ sau nối lại, trạng thái đọc, Typing & Online Presence | Chưa làm | — |
+| 5 | Realtime STOMP + Redis Pub/Sub & Optimistic UI | Hoàn thành | [phase-5.md](docs/learn/phase-5.md) |
+| 6 | Đồng bộ sau nối lại, trạng thái đọc, Typing & Online Presence | Tiếp theo | — |
 | 7–11 | Thread, File/Avatar MinIO, Outbox & Web Push, Search tiếng Việt, Moderation | Chưa làm | — |
 | 12–13 | Đăng nhập Google/GitHub OAuth2, Nền tảng Đăng bài (Posts/Forum) | Chưa làm | — |
 | 14 | Đo tải k6, Rate Limit Redis, Observability, chạy đa node sau Load Balancer | Chưa làm | — |
