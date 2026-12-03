@@ -33,4 +33,10 @@ public interface ChannelRepository extends JpaRepository<Channel, UUID> {
             ORDER BY c.createdAt ASC
             """)
     List<Channel> findVisibleChannels(@Param("workspaceId") UUID workspaceId, @Param("userId") UUID userId);
+
+    @Query(value = "SELECT 1 FROM channels WHERE id = :channelId FOR UPDATE", nativeQuery = true)
+    Integer lockChannelRow(@Param("channelId") UUID channelId);
+
+    @Query(value = "UPDATE channels SET last_seq = last_seq + 1 WHERE id = :channelId RETURNING last_seq", nativeQuery = true)
+    Long incrementAndGetSeq(@Param("channelId") UUID channelId);
 }
