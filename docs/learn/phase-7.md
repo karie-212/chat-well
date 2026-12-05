@@ -1,4 +1,4 @@
-# Ghi chú học tập — Phase 7: Thread và Tương tác (Reactions, Mentions, Pins, Bookmarks)
+# Phase 7 - Thread và Tương tác (Reactions, Mentions, Pins, Bookmarks)
 
 ## 1. Luồng kiến trúc tổng quan
 
@@ -16,12 +16,12 @@ sequenceDiagram
     API->>Guard: requireCanSend(userId, channelId)
     Guard-->>Svc: Channel hợp lệ, chưa archive
     Svc->>DB: Kiểm tra parent cùng kênh, chưa xóa, không lồng cấp 2
-    Svc->>DB: Lock channel -> tăng seq -> INSERT messages
-    Svc->>DB: MentionSyncService: lọc @handle theo channel_members -> INSERT mentions
+    Svc->>DB: Lock channel, tăng seq, INSERT messages
+    Svc->>DB: MentionSyncService lọc @handle theo channel_members rồi INSERT mentions
     Svc->>DB: Commit transaction
     DB-->>Pub: TransactionPhase.AFTER_COMMIT
     Pub->>Redis: Publish MessageEvent(CREATED)
-    Redis-->>User: STOMP /topic/channels/{id} -> cập nhật timeline & replyCount
+    Redis-->>User: STOMP /topic/channels/{id} cập nhật timeline và replyCount
 
     User->>API: PUT /messages/{id}/reactions/{emoji}
     API->>Guard: requireCanSend(userId, channelId)
@@ -38,11 +38,11 @@ sequenceDiagram
 
 ### 2.1. Tin trả lời Thread vẫn nhận `seq` của kênh
 - Trong `messages`, `parent_id` có khóa ngoại kép `FOREIGN KEY (channel_id, parent_id) REFERENCES messages (channel_id, id) ON DELETE RESTRICT`, ép tin trả lời **luôn nằm cùng kênh** với tin gốc.
-- Tin trả lời vẫn đi qua đúng pipeline khóa dòng kênh → tăng `channels.last_seq` → gán `seq` liên tục. Nhờ vậy cơ chế **phát hiện hụt `seq` (`seq > lastSeq + 1`)** và **tải bù `afterSeq`** ở Phase 6 không bao giờ bị hổng chuỗi số.
-- Trên giao diện, tin trả lời vừa hiển thị gọn trong timeline với dòng ngữ cảnh `↳ Trả lời <tác giả>`, vừa mở được **Thread Drawer** chuyên biệt bên phải (`GET /api/messages/{id}/replies`), đồng thời tin gốc hiển thị nút `"N trả lời"` cập nhật realtime.
+- Tin trả lời vẫn đi qua đúng pipeline khóa dòng kênh, tăng `channels.last_seq` và gán `seq` liên tục. Nhờ vậy cơ chế **phát hiện hụt `seq` (`seq > lastSeq + 1`)** và **tải bù `afterSeq`** ở Phase 6 không bao giờ bị hổng chuỗi số.
+- Trên giao diện, tin trả lời vừa hiển thị gọn trong timeline với dòng ngữ cảnh `Trả lời <tác giả>`, vừa mở được **Thread Drawer** chuyên biệt bên phải (`GET /api/messages/{id}/replies`), đồng thời tin gốc hiển thị nút `"N trả lời"` cập nhật realtime.
 - Giới hạn **1 cấp thread** (chặn reply vào một reply bằng `400 NESTED_THREAD_NOT_ALLOWED`) để tránh cây phân cấp sâu khó đọc và giữ UX thống nhất kiểu Slack/Discord.
 
-### 2.2. FK kép cùng kênh & phân biệt `CASCADE` với `RESTRICT`
+### 2.2. FK kép cùng kênh và phân biệt `CASCADE` với `RESTRICT`
 - **`pins`** dùng khóa ngoại kép `FOREIGN KEY (channel_id, message_id) REFERENCES messages (channel_id, id) ON DELETE CASCADE`: PostgreSQL chặn triệt để việc ghim tin nhắn của kênh A sang kênh B ngay cả khi tầng ứng dụng có bug.
 - **Bảng phụ thuộc thuần vào tin nhắn** (`reactions`, `mentions`, `pins`, `bookmarks`) dùng `ON DELETE CASCADE` theo `messages(id)`: nếu dọn/xóa cứng tin nhắn, dữ liệu phụ thuộc tự sạch theo.
 - **Tham chiếu tới `users(id)` và `channels(id)`** luôn dùng `ON DELETE RESTRICT`: không bao giờ vô tình xóa cứng user/kênh làm mất dấu lịch sử.
@@ -59,25 +59,25 @@ sequenceDiagram
 - Nếu truy vấn từng tin nhắn sẽ phát sinh tới `1 + 50 * 6 = 301` câu SQL.
 - `MessageEnricher` gom tất cả `messageIds` của trang rồi chạy **đúng 6 câu truy vấn theo lô** (`WHERE message_id IN (:ids)` và `GROUP BY parent_id`), giảm số round-trip về hằng số `O(1)` theo số trang.
 
-### 2.5. Bảo mật dữ liệu riêng tư trong Broadcast & Mention
+### 2.5. Bảo mật dữ liệu riêng tư trong Broadcast và Mention
 - **`bookmarked` là trạng thái riêng tư của từng user:** Khi phát sự kiện `MessageEvent` lên `/topic/channels/{channelId}` cho cả kênh, server dùng `enrichForBroadcast()` với `bookmarked = false`. Ở frontend, hàm `mergeBySeq(..., preserveBookmarked = true)` giữ nguyên cờ `bookmarked` hiện có của người dùng trên trình duyệt.
 - **Mention chỉ lưu cho thành viên kênh:** `MentionSyncService` loại bỏ nội dung trong code block (```` ``` ```` và `` `...` ``) trước khi bắt `@handle`, đồng thời lọc chặt danh sách thành viên hiện tại từ `channel_members`. Kể cả khi client gửi chèn `mentionedUserIds` chứa người ngoài kênh, backend đều bỏ qua.
-- **Bookmark & Mention luôn kiểm tra quyền đọc hiện tại:** Nếu Bob từng bookmark một tin ở kênh A rồi sau đó rời kênh A, `GET /api/bookmarks` và `GET /api/mentions` tự động lọc bỏ tin ở kênh A để không rò rỉ dữ liệu cũ.
+- **Bookmark và Mention luôn kiểm tra quyền đọc hiện tại:** Nếu Bob từng bookmark một tin ở kênh A rồi sau đó rời kênh A, `GET /api/bookmarks` và `GET /api/mentions` tự động lọc bỏ tin ở kênh A để không rò rỉ dữ liệu cũ.
 
 ---
 
-## 3. Bảng Quy tắc → Lỗi nó chặn
+## 3. Bảng quy tắc và lỗi được chặn
 
 | Quy tắc thiết kế | Lỗi thực tế được chặn |
 |---|---|
 | `UNIQUE (message_id, user_id, emoji)` + `ON CONFLICT DO NOTHING` | Click đúp hoặc 2 tab thả cùng 1 emoji cùng lúc làm đếm sai số reaction hoặc lỗi 500 transaction aborted |
 | `CHECK (char_length(emoji) BETWEEN 1 AND 32 AND btrim(emoji) <> '')` | Chèn reaction rỗng, chỉ có dấu cách, hoặc chuỗi rác dài phá vỡ giao diện |
-| FK kép `pins (channel_id, message_id) -> messages (channel_id, id)` | API lỗi hoặc kẻ tấn công truyền `channelB` + `msgOfChannelA` để ghim chéo kênh |
+| FK kép `pins (channel_id, message_id)` trỏ tới `messages (channel_id, id)` | API lỗi hoặc kẻ tấn công truyền `channelB` + `msgOfChannelA` để ghim chéo kênh |
 | Chặn `parent.parentId != null` và `parent.deletedAt != null` | Tạo cây thread lồng nhiều tầng không có UI hỗ trợ, hoặc trả lời vào tin nhắn đã bị xóa |
 | `MentionSyncService` lọc theo `channel_members` và bỏ code span | Spam mention tới người ngoài kênh hoặc gõ `@Override` trong code block tạo mention giả |
 | `enrichForBroadcast()` không gửi `bookmarked` của người gọi + client giữ cờ cục bộ | Tab của user B bị nhảy sáng nút Bookmark khi user A thả reaction hoặc ghim tin |
-| `GET /api/bookmarks` & `/api/mentions` lọc theo `channel_members` hiện tại | Rò rỉ nội dung kênh private sau khi user đã rời kênh hoặc workspace bị xóa mềm |
-| `MessageEnricher` batch `IN (:messageIds)` | Bùng nổ truy vấn N+1 làm chậm API lấy lịch sử tin nhắn khi tải 50–100 tin |
+| `GET /api/bookmarks` và `/api/mentions` lọc theo `channel_members` hiện tại | Rò rỉ nội dung kênh private sau khi user đã rời kênh hoặc workspace bị xóa mềm |
+| `MessageEnricher` batch `IN (:messageIds)` | Bùng nổ truy vấn N+1 làm chậm API lấy lịch sử tin nhắn khi tải 50-100 tin |
 
 ---
 
@@ -99,8 +99,8 @@ sequenceDiagram
 1. Nếu chỉ dùng `message_id REFERENCES messages(id)`, DB không ngăn được việc chèn một dòng `pins` có `channel_id = B` nhưng `message_id` lại thuộc kênh `A`. Khóa ngoại kép ép PostgreSQL xác minh cặp `(channel_id, message_id)` tồn tại đúng cùng một dòng trong `messages`.
 2. Bốn bảng này là dữ liệu phụ thuộc hoàn toàn vào tin nhắn nên nếu tin nhắn bị xóa cứng ở tầng DB thì chúng không còn ý nghĩa (`CASCADE`). Ngược lại, `users` không bao giờ được xóa cứng (chỉ xóa mềm qua `deleted_at`); `RESTRICT` đóng vai trò lưới an toàn ngăn thao tác `DELETE FROM users` làm hỏng tính toàn vẹn lịch sử.
 3. Cả 2 luồng đều thấy `exists() == false`, cả 2 cùng `INSERT`, luồng thứ hai dính `UniqueConstraintViolation` khiến PostgreSQL đánh dấu toàn bộ transaction là `aborted` (không thể tiếp tục query trong cùng transaction và dễ trả lỗi 500). `ON CONFLICT DO NOTHING` xử lý nguyên tử ở tầng DB mà không làm hỏng transaction.
-4. Cơ chế đồng bộ sau rớt mạng ở Phase 6 dựa vào tính liên tục của `seq` (`event.seq > lastSeq + 1` → tải bù `afterSeq`). Nếu ẩn hoặc tách `seq` của tin reply khỏi dãy `seq` kênh, client sẽ liên tục tưởng bị mất tin hoặc không thể tính `last_read_seq` / `unreadCount` thống nhất.
+4. Cơ chế đồng bộ sau rớt mạng ở Phase 6 dựa vào tính liên tục của `seq` (khi `event.seq > lastSeq + 1` sẽ tải bù bằng `afterSeq`). Nếu ẩn hoặc tách `seq` của tin reply khỏi dãy `seq` kênh, client sẽ liên tục tưởng bị mất tin hoặc không thể tính `last_read_seq` / `unreadCount` thống nhất.
 5. Hibernate thường trì hoãn câu `DELETE` hoặc sắp xếp thứ tự thực thi `INSERT` trước `DELETE` trong action queue lúc flush cuối transaction. Nếu người dùng giữ lại 1 `@mention` cũ khi sửa tin, `INSERT` chạy trước `DELETE` sẽ va vào ràng buộc `UNIQUE (message_id, mentioned_user_id)`. Gọi `flush()` (hoặc `@Modifying(flushAutomatically = true)`) đảm bảo `DELETE` chạy xuống DB trước.
 6. Topic `/topic/channels/{id}` là kênh broadcast dùng chung cho mọi thành viên; nếu gắn `bookmarked` của người thực hiện thao tác, người xem khác sẽ nhận sai trạng thái (hoặc lộ việc người kia có bookmark hay không). Vì vậy broadcast luôn gửi `bookmarked = false`, còn frontend khi nhận sự kiện broadcast sẽ giữ nguyên giá trị `bookmarked` hiện có trong cache của từng client.
-7. `GET /api/bookmarks` luôn đối chiếu lại bảng `channel_members` (và `workspaces.deleted_at IS NULL`) tại thời điểm truy vấn. Do người dùng không còn là thành viên kênh đó, tin nhắn bị lọc bỏ khỏi kết quả trả về — không bao giờ rò rỉ dữ liệu cũ.
-8. Thay vì chạy 6 truy vấn cho mỗi tin nhắn (`50 × 6 = 300` truy vấn), `MessageEnricher` gom 50 `messageId` vào danh sách và chạy đúng **6 câu truy vấn theo lô** (`IN (:ids)` / `GROUP BY parent_id`) — tổng số truy vấn là hằng số không tăng theo kích thước trang.
+7. `GET /api/bookmarks` luôn đối chiếu lại bảng `channel_members` (và `workspaces.deleted_at IS NULL`) tại thời điểm truy vấn. Do người dùng không còn là thành viên kênh đó, tin nhắn bị lọc bỏ khỏi kết quả trả về, không bao giờ rò rỉ dữ liệu cũ.
+8. Thay vì chạy 6 truy vấn cho mỗi tin nhắn (`50 * 6 = 300` truy vấn), `MessageEnricher` gom 50 `messageId` vào danh sách và chạy đúng **6 câu truy vấn theo lô** (`IN (:ids)` / `GROUP BY parent_id`), nên tổng số truy vấn là hằng số không tăng theo kích thước trang.

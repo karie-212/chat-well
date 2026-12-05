@@ -1,6 +1,6 @@
-# Phase 0 — Nền móng (Foundation)
+# Phase 0 - Nền móng (Foundation)
 
-## 1. Kiến trúc kiểm thử & xử lý lỗi nền tảng
+## 1. Kiến trúc kiểm thử và xử lý lỗi nền tảng
 
 ```mermaid
 flowchart LR
@@ -20,22 +20,22 @@ flowchart LR
 ## 2. Giải thích các quyết định kỹ thuật
 
 ### Testcontainers + `@ServiceConnection`
-* **Quyết định:** Dùng `TestcontainersConfiguration` gắn `@ServiceConnection` cho `PostgreSQLContainer` (`postgres:16-alpine`) và Redis (`redis:7-alpine`) thay vì H2 in-memory.
-* **Lý do:** H2 không hỗ trợ các tính năng PostgreSQL đặc thù của Chat-Well (`unaccent`, `tsvector`, `GIN`, `FOR UPDATE SKIP LOCKED`, partial unique index, trigger). `@ServiceConnection` tự động inject URL/port/credentials động của container vào Spring Boot mà không cần cấu hình tay trong `application-test.yml`.
+- **Quyết định:** Dùng `TestcontainersConfiguration` gắn `@ServiceConnection` cho `PostgreSQLContainer` (`postgres:16-alpine`) và Redis (`redis:7-alpine`) thay vì H2 in-memory.
+- **Lý do:** H2 không hỗ trợ các tính năng PostgreSQL đặc thù của Chat-Well (`unaccent`, `tsvector`, `GIN`, `FOR UPDATE SKIP LOCKED`, partial unique index, trigger). `@ServiceConnection` tự động inject URL/port/credentials động của container vào Spring Boot mà không cần cấu hình tay trong `application-test.yml`.
 
 ### `ddl-auto: validate` + Flyway
-* **Quyết định:** Tắt tự động sinh bảng của Hibernate, mọi thay đổi schema đi qua Flyway và Hibernate chỉ kiểm tra khớp (`validate`).
-* **Lý do:** Đảm bảo DB thật và entity Java không lệch nhau; mọi ràng buộc (`CHECK`, partial index, trigger) được quản lý có phiên bản.
+- **Quyết định:** Tắt tự động sinh bảng của Hibernate, mọi thay đổi schema đi qua Flyway và Hibernate chỉ kiểm tra khớp (`validate`).
+- **Lý do:** Đảm bảo DB thật và entity Java không lệch nhau; mọi ràng buộc (`CHECK`, partial index, trigger) được quản lý có phiên bản.
 
 ### Chuẩn lỗi `ProblemDetail` (RFC 7807)
-* **Quyết định:** Tạo `DomainException` và `GlobalExceptionHandler` trả về `ProblemDetail` (`application/problem+json`).
-* **Lý do:** Frontend và các client khác nhận được cấu trúc lỗi đồng nhất (`status`, `title`, `detail`, `code`, `errors`). Lỗi không lường trước (`Exception.class`) trả về `500` với thông điệp chung, không làm lộ stacktrace hay thông tin nội bộ (URL DB, secret).
+- **Quyết định:** Tạo `DomainException` và `GlobalExceptionHandler` trả về `ProblemDetail` (`application/problem+json`).
+- **Lý do:** Frontend và các client khác nhận được cấu trúc lỗi đồng nhất (`status`, `title`, `detail`, `code`, `errors`). Lỗi không lường trước (`Exception.class`) trả về `500` với thông điệp chung, không làm lộ stacktrace hay thông tin nội bộ (URL DB, secret).
 
 ### Ghim tag Docker image MinIO
-* **Quyết định:** Thay `minio/minio:latest` bằng tag phiên bản cụ thể (`RELEASE.2025-02-28T09-55-16Z`) trong `docker-compose.yml`.
-* **Lý do:** Tag `latest` có thể thay đổi bất ngờ giữa các máy hoặc thời điểm pull, gây lỗi tương thích SDK hoặc hành vi khác nhau giữa dev và CI.
+- **Quyết định:** Thay `minio/minio:latest` bằng tag phiên bản cụ thể (`RELEASE.2025-02-28T09-55-16Z`) trong `docker-compose.yml`.
+- **Lý do:** Tag `latest` có thể thay đổi bất ngờ giữa các máy hoặc thời điểm pull, gây lỗi tương thích SDK hoặc hành vi khác nhau giữa dev và CI.
 
-## 3. Bảng quy tắc → Lỗi nó chặn
+## 3. Bảng quy tắc và lỗi được chặn
 
 | Quy tắc | Lỗi nó chặn |
 |---|---|

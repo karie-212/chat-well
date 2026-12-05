@@ -1,4 +1,4 @@
-# Kiến trúc Hệ thống & Kỹ thuật (Technical Architecture) — Chat-Well
+# Kiến trúc Hệ thống và Kỹ thuật (Technical Architecture) - Chat-Well
 
 > Tài liệu này giải thích kiến trúc tổng thể, cách tổ chức code, lý do chọn từng công nghệ (PostgreSQL, Redis, MinIO, STOMP), cơ chế đảm bảo độ tin cậy và khả năng mở rộng đa node của **Chat-Well**.
 
@@ -84,55 +84,56 @@ flowchart LR
 ```
 
 ### Quy ước thiết kế bên trong Backend
-* **Tổ chức theo module nghiệp vụ:** Mỗi module nằm gọn trong `vn.chatwell.<module>` (để phẳng khi số lượng file gọn, tránh lồng thư mục rỗng thừa).
-* **Không lạm dụng interface + Impl:** Chỉ tạo interface khi thực sự có nhiều hơn một cài đặt.
-* **DTO là Java `record`:** Bất biến, gọn, rõ ràng hợp đồng dữ liệu.
-* **Entity JPA thuần (không Lombok cho entity có quan hệ):** Tránh các lỗi kinh điển như `StackOverflowError` ở `toString`/`hashCode` hoặc lazy-loading ngoài ý muốn; `spring.jpa.open-in-view: false` ép mọi truy vấn kết thúc trong tầng service.
-* **Giao tiếp xuyên module có kiểm soát:** Các module không tự viết SQL đụng sang bảng quyền của nhau; mọi kiểm tra quyền kênh đều đi qua `ChannelAccessGuard`.
+- **Tổ chức theo module nghiệp vụ:** Mỗi module nằm gọn trong `vn.chatwell.<module>` (để phẳng khi số lượng file gọn, tránh lồng thư mục rỗng thừa).
+- **Không lạm dụng interface + Impl:** Chỉ tạo interface khi thực sự có nhiều hơn một cài đặt.
+- **DTO là Java `record`:** Bất biến, gọn, rõ ràng hợp đồng dữ liệu.
+- **Entity JPA thuần (không Lombok cho entity có quan hệ):** Tránh các lỗi kinh điển như `StackOverflowError` ở `toString`/`hashCode` hoặc lazy-loading ngoài ý muốn; `spring.jpa.open-in-view: false` ép mọi truy vấn kết thúc trong tầng service.
+- **Giao tiếp xuyên module có kiểm soát:** Các module không tự viết SQL đụng sang bảng quyền của nhau; mọi kiểm tra quyền kênh đều đi qua `ChannelAccessGuard`.
 
 ---
 
-## 3. Chiến lược Lưu trữ & Hạ tầng
+## 3. Chiến lược Lưu trữ và Hạ tầng
 
-### 3.1. PostgreSQL 16 — Nguồn sự thật duy nhất (Single Source of Truth)
+### 3.1. PostgreSQL 16 - Nguồn sự thật duy nhất (Single Source of Truth)
 PostgreSQL gánh toàn bộ các bất biến quan trọng bằng **ràng buộc cứng ở tầng DB** thay vì chỉ dựa vào `if/else` ở Java:
-* **Flyway + `ddl-auto: validate`:** Mọi thay đổi schema đi qua migration `V1`..`V11`; không bao giờ sửa migration đã chạy.
-* **Partial Unique Indexes:**
-  * `UNIQUE (slug) WHERE deleted_at IS NULL` (tái sử dụng slug workspace đã xóa mềm).
-  * `UNIQUE (workspace_id, lower(name)) WHERE kind <> 'DM'` và `UNIQUE (workspace_id, dm_key) WHERE kind = 'DM'`.
-  * `UNIQUE (user_id, message_id, kind) WHERE message_id IS NOT NULL` (chống trùng thông báo khi outbox retry).
-* **Composite Foreign Keys (FK kép):**
-  * `(workspace_id, channel_id)` và `(workspace_id, user_id)` trên `channel_members` ngăn chèn thành viên từ workspace khác vào kênh.
-  * `(channel_id, parent_id)` trên `messages` ngăn trả lời thread chéo kênh.
-* **Row-level Concurrency Control:**
-  * `UPDATE invites SET used_count = used_count + 1 WHERE ... AND used_count < max_uses` chống race condition lời mời.
-  * `UPDATE channels SET last_seq = last_seq + 1 WHERE id = ? RETURNING last_seq` gán thứ tự tin nhắn nguyên tử.
-  * `SELECT ... FOR UPDATE SKIP LOCKED` cho Outbox worker và Scheduled message worker chạy đa node không xử lý trùng.
-* **Full-Text Search tiếng Việt:** Extension `unaccent` + hàm `IMMUTABLE` bọc `unaccent` + cấu hình `simple` + chỉ mục `GIN` trên `search_vector` (cả `messages` và `posts`).
-* **Append-only Audit Log:** Trigger PostgreSQL chặn tuyệt đối `UPDATE` và `DELETE` trên `audit_logs`.
+- **Flyway và `ddl-auto: validate`:** Mọi thay đổi schema đi qua migration `V1` đến `V12`; không bao giờ sửa migration đã chạy.
+- **Partial Unique Indexes:**
+  - `UNIQUE (slug) WHERE deleted_at IS NULL` (tái sử dụng slug workspace đã xóa mềm).
+  - `UNIQUE (workspace_id, lower(name)) WHERE kind <> 'DM'` và `UNIQUE (workspace_id, dm_key) WHERE kind = 'DM'`.
+  - `UNIQUE (user_id, message_id, kind) WHERE message_id IS NOT NULL` (chống trùng thông báo khi outbox retry).
+- **Composite Foreign Keys (FK kép):**
+  - `(workspace_id, channel_id)` và `(workspace_id, user_id)` trên `channel_members` ngăn chèn thành viên từ workspace khác vào kênh.
+  - `(channel_id, parent_id)` trên `messages` ngăn trả lời thread chéo kênh.
+  - `(channel_id, message_id)` trên `pins` ngăn ghim tin nhắn chéo kênh.
+- **Row-level Concurrency Control:**
+  - `UPDATE invites SET used_count = used_count + 1 WHERE ... AND used_count < max_uses` chống race condition lời mời.
+  - `UPDATE channels SET last_seq = last_seq + 1 WHERE id = ? RETURNING last_seq` gán thứ tự tin nhắn nguyên tử.
+  - `SELECT ... FOR UPDATE SKIP LOCKED` cho Outbox worker và Scheduled message worker chạy đa node không xử lý trùng.
+- **Full-Text Search tiếng Việt:** Extension `unaccent`, hàm `IMMUTABLE` bọc `unaccent`, cấu hình `simple` và chỉ mục `GIN` trên `search_vector` (cả `messages` và `posts`).
+- **Append-only Audit Log:** Trigger PostgreSQL chặn tuyệt đối `UPDATE` và `DELETE` trên `audit_logs`.
 
-### 3.2. Redis 7 — Tầng Tốc độ & Liên lạc Đa Node
+### 3.2. Redis 7 - Tầng Tốc độ và Liên lạc Đa Node
 Redis **không** giữ dữ liệu nguồn sự thật (mất Redis không làm mất lịch sử tin nhắn hay dữ liệu người dùng); Redis đảm nhiệm 3 việc:
-1. **Pub/Sub Fan-out (Phase 5):** Khi Instance #1 lưu tin nhắn xong và commit DB, nó publish sự kiện lên kênh Redis Pub/Sub → cả Instance #1 và #2 đều nhận được và đẩy xuống các WebSocket client đang nối vào chính mình.
-2. **Dữ liệu ngắn hạn theo TTL (Phase 6):** Trạng thái `typing` (TTL ~4 giây) và `presence` online/offline (TTL ~30 giây, gia hạn bằng heartbeat) để không làm quá tải ghi PostgreSQL.
+1. **Pub/Sub Fan-out (Phase 5):** Khi Instance #1 lưu tin nhắn xong và commit DB, nó publish sự kiện lên kênh Redis Pub/Sub để cả Instance #1 và #2 đều nhận được và đẩy xuống các WebSocket client đang nối vào chính mình.
+2. **Dữ liệu ngắn hạn theo TTL (Phase 6):** Trạng thái `typing` (TTL khoảng 4 giây) và `presence` online/offline (TTL khoảng 35 giây, gia hạn bằng heartbeat) để không làm quá tải ghi PostgreSQL.
 3. **Rate Limiting (Phase 14):** Chặn spam đăng nhập, gửi tin, tạo bài viết, presign file theo IP/user bằng bộ đếm nguyên tử Redis.
 
-### 3.3. MinIO (S3-Compatible) — Lưu trữ File Tách Biệt Luồng Ứng dụng
-* Backend **không** nhận stream file 25 MB qua Spring MVC (tránh nghẽn RAM và thread pool).
-* Thay vào đó dùng **Upload 2 bước (Presigned URL)**: Client xin URL có chữ ký sống ngắn → upload thẳng lên MinIO → báo backend xác minh kích thước & `SHA-256` trước khi chuyển trạng thái từ `PENDING` sang `READY`.
+### 3.3. MinIO (S3-Compatible) - Lưu trữ File Tách Biệt Luồng Ứng dụng
+- Backend **không** nhận stream file 25 MB qua Spring MVC (tránh nghẽn RAM và thread pool).
+- Thay vào đó dùng **Upload 2 bước (Presigned URL)**: Client xin URL có chữ ký sống ngắn, upload thẳng lên MinIO, sau đó báo backend xác minh kích thước và `SHA-256` trước khi chuyển trạng thái từ `PENDING` sang `READY`.
 
 ---
 
 ## 4. Kiến trúc Frontend (React 19 + TypeScript + Tailwind 4)
 
-* **Feature-based folder structure:**
-  * `src/features/` (`auth`, `workspace`, `channel`, `chat`, `thread`, `post`, `search`, `files`, `notification`, `admin`)
-  * `src/shared/` (`api/httpClient.ts`, `api/queryClient.ts`, `ws/` STOMP client, `ui/`, `hooks/`)
-* **Server State vs Realtime State:**
-  * **TanStack Query** quản lý cache & đồng bộ dữ liệu REST (workspaces, channels, members, posts, notifications).
-  * **STOMP WebSocket client (`@stomp/stompjs`)** kết nối 1 socket duy nhất, tự động reconnect với exponential backoff, phát hiện khoảng trống `seq` (`gap detection`) và gọi API tải bù `afterSeq`, đồng thời cập nhật thẳng vào cache của TanStack Query.
-* **Optimistic UI & Deduplication:** Khi gửi tin nhắn, client sinh sẵn `client_msg_id` (UUID) và hiển thị ngay tin tạm ("Đang gửi..."); khi sự kiện thật từ server quay về khớp `client_msg_id`, tin tạm được thay bằng tin chính thức có `seq`.
-* **Auto-refresh an toàn (`httpClient.ts`):** Access token nằm trong RAM; khi nhiều API cùng nhận `401`, chúng dùng chung 1 `refreshPromise` duy nhất để gọi `/api/auth/refresh` một lần, tránh tự kích hoạt nhầm Reuse Detection ở backend.
+- **Feature-based folder structure:**
+  - `src/features/` (`auth`, `workspace`, `channel`, `chat`, `thread`, `post`, `search`, `files`, `notification`, `admin`)
+  - `src/shared/` (`api/httpClient.ts`, `api/queryClient.ts`, `ws/` STOMP client, `ui/`, `hooks/`)
+- **Server State và Realtime State:**
+  - **TanStack Query** quản lý cache và đồng bộ dữ liệu REST (workspaces, channels, members, posts, notifications).
+  - **STOMP WebSocket client (`@stomp/stompjs`)** kết nối 1 socket duy nhất, tự động reconnect với exponential backoff, phát hiện khoảng trống `seq` (`gap detection`) và gọi API tải bù `afterSeq`, đồng thời cập nhật thẳng vào cache của TanStack Query.
+- **Optimistic UI và Deduplication:** Khi gửi tin nhắn, client sinh sẵn `client_msg_id` (UUID) và hiển thị ngay tin tạm ("Đang gửi..."); khi sự kiện thật từ server quay về khớp `client_msg_id`, tin tạm được thay bằng tin chính thức có `seq`.
+- **Auto-refresh an toàn (`httpClient.ts`):** Access token nằm trong RAM; khi nhiều API cùng nhận `401`, chúng dùng chung 1 `refreshPromise` duy nhất để gọi `/api/auth/refresh` một lần, tránh tự kích hoạt nhầm Reuse Detection ở backend.
 
 ---
 
@@ -141,7 +142,7 @@ Redis **không** giữ dữ liệu nguồn sự thật (mất Redis không làm 
 | Mối đe dọa | Biện pháp phòng thủ trong Chat-Well |
 |---|---|
 | XSS đánh cắp token dài hạn | Access token chỉ giữ trong RAM (15 phút); Refresh token trong cookie `httpOnly`, `Path=/api/auth`. |
-| Đánh cắp Refresh Token | Xoay vòng mỗi lần refresh; phát hiện dùng lại token cũ → thu hồi ngay cả `family_id`. |
+| Đánh cắp Refresh Token | Xoay vòng mỗi lần refresh; khi phát hiện dùng lại token cũ sẽ thu hồi ngay cả `family_id`. |
 | Lộ dữ liệu DB | Mật khẩu băm `BCrypt`; Refresh token, Invite token, Webhook token chỉ lưu `SHA-256` hash. |
 | IDOR / Truy cập chéo workspace | Mọi endpoint kiểm tra thành viên qua `workspace_members` / `ChannelAccessGuard` theo `jwt.sub`; DB ép thêm FK kép. |
 | Chiếm quyền WebSocket | Xác thực JWT ở STOMP `CONNECT`; kiểm quyền kênh ở cả `SUBSCRIBE` và `SEND`. |
@@ -150,7 +151,7 @@ Redis **không** giữ dữ liệu nguồn sự thật (mất Redis không làm 
 
 ---
 
-## 6. Khả năng mở rộng & Đánh đổi kỹ thuật (Trade-offs)
+## 6. Khả năng mở rộng và Đánh đổi kỹ thuật (Trade-offs)
 
-* **Điểm nghẽn chủ đích (`channels.last_seq`):** Gán `seq` bằng `UPDATE channels SET last_seq = last_seq + 1 RETURNING last_seq` dùng khóa dòng PostgreSQL để đảm bảo 100% không trùng, không hụt `seq`. Đánh đổi là trong một **kênh siêu nóng** (hàng trăm người gửi trong cùng 1 giây), các transaction sẽ xếp hàng chờ khóa dòng này. Ở **Phase 14**, dự án dùng **k6** đo chính xác độ trễ p95/p99 trước khi quyết định có cần tối ưu (ví dụ batching hoặc Redis sequence) hay không — đúng tinh thần *"đo trước khi tối ưu"*.
-* **Chạy nhiều instance backend:** Không dùng state cục bộ trong RAM cho session, pub/sub hay lock; toàn bộ chia sẻ qua PostgreSQL và Redis nên có thể chạy 2+ node sau Load Balancer mà không cần sticky session cho REST.
+- **Điểm nghẽn chủ đích (`channels.last_seq`):** Gán `seq` bằng `UPDATE channels SET last_seq = last_seq + 1 RETURNING last_seq` dùng khóa dòng PostgreSQL để đảm bảo 100% không trùng, không hụt `seq`. Đánh đổi là trong một **kênh siêu nóng** (hàng trăm người gửi trong cùng 1 giây), các transaction sẽ xếp hàng chờ khóa dòng này. Ở **Phase 14**, dự án dùng **k6** đo chính xác độ trễ p95/p99 trước khi quyết định có cần tối ưu (ví dụ batching hoặc Redis sequence) hay không, đúng tinh thần *"đo trước khi tối ưu"*.
+- **Chạy nhiều instance backend:** Không dùng state cục bộ trong RAM cho session, pub/sub hay lock; toàn bộ chia sẻ qua PostgreSQL và Redis nên có thể chạy 2+ node sau Load Balancer mà không cần sticky session cho REST.

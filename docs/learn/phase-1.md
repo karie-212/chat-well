@@ -1,6 +1,6 @@
-# Phase 1 — Danh tính (Identity & Refresh Token Rotation)
+# Phase 1 - Danh tính (Identity & Refresh Token Rotation)
 
-## 1. Luồng xác thực, xoay vòng Refresh Token & phát hiện dùng lại
+## 1. Luồng xác thực, xoay vòng Refresh Token và phát hiện dùng lại
 
 ```mermaid
 sequenceDiagram
@@ -20,7 +20,7 @@ sequenceDiagram
         A->>DB: Đặt RT1.used_at = now()
         A->>DB: Tạo hash(RT2) cùng family_id = F1
         A-->>C: 200 { accessToken mới } + Cookie httpOnly(RT2)
-    else RT1 đã dùng (used_at != NULL) -> Bị đánh cắp!
+    else RT1 đã dùng (used_at != NULL) - Bị đánh cắp
         A->>DB: UPDATE refresh_tokens SET revoked_at = now() WHERE family_id = F1
         A-->>C: 401 REFRESH_TOKEN_REUSED (cả RT2 cũng vô hiệu)
     end
@@ -29,22 +29,22 @@ sequenceDiagram
 ## 2. Giải thích các quyết định kỹ thuật
 
 ### Access Token trong bộ nhớ + Refresh Token trong Cookie `httpOnly`
-* **Quyết định:** Access Token (15 phút) giữ ở biến JS trong RAM (`httpClient.ts`), còn Refresh Token (7 ngày) nằm trong cookie `httpOnly`, `SameSite=Lax`, `Path=/api/auth`.
-* **Lý do:** Nếu lưu Access/Refresh Token ở `localStorage`, một lỗ hổng XSS có thể đọc trộm token dài hạn. Cookie `httpOnly` không thể bị JavaScript đọc; `Path=/api/auth` giới hạn cookie chỉ gửi kèm khi gọi `/api/auth/refresh` hoặc `/api/auth/logout`.
+- **Quyết định:** Access Token (15 phút) giữ ở biến JS trong RAM (`httpClient.ts`), còn Refresh Token (7 ngày) nằm trong cookie `httpOnly`, `SameSite=Lax`, `Path=/api/auth`.
+- **Lý do:** Nếu lưu Access/Refresh Token ở `localStorage`, một lỗ hổng XSS có thể đọc trộm token dài hạn. Cookie `httpOnly` không thể bị JavaScript đọc; `Path=/api/auth` giới hạn cookie chỉ gửi kèm khi gọi `/api/auth/refresh` hoặc `/api/auth/logout`.
 
 ### Chỉ lưu `SHA-256(refresh_token)` trong DB
-* **Quyết định:** Không lưu refresh token thô vào bảng `refresh_tokens`, chỉ lưu `token_hash`.
-* **Lý do:** Nếu bản sao lưu DB bị rò rỉ, kẻ tấn công vẫn không thể dùng `token_hash` để gọi `/api/auth/refresh`.
+- **Quyết định:** Không lưu refresh token thô vào bảng `refresh_tokens`, chỉ lưu `token_hash`.
+- **Lý do:** Nếu bản sao lưu DB bị rò rỉ, kẻ tấn công vẫn không thể dùng `token_hash` để gọi `/api/auth/refresh`.
 
-### Xoay vòng & Thu hồi cả `family_id` (`noRollbackFor = DomainException.class`)
-* **Quyết định:** Mỗi lần `/api/auth/refresh`, token cũ bị đánh dấu `used_at` và sinh token mới cùng `family_id`. Nếu token có `used_at != null` bị gửi lại, hệ thống thu hồi toàn bộ `family_id` đó.
-* **Lý do & Bẫy kỹ thuật:** Mặc định `@Transactional` của Spring sẽ **rollback** khi ném `RuntimeException`. Nếu không khai báo `noRollbackFor = DomainException.class`, câu lệnh `revokeFamily(...)` sẽ bị rollback ngay khi ném `401 REFRESH_TOKEN_REUSED`, khiến kẻ tấn công vẫn dùng tiếp được token mới! Ngoài ra cần `PESSIMISTIC_WRITE` (`FOR UPDATE`) ở DB và deduplicate promise ở frontend (`httpClient.ts`) để tránh 2 request song song tự kích hoạt nhầm reuse detection.
+### Xoay vòng và Thu hồi cả `family_id` (`noRollbackFor = DomainException.class`)
+- **Quyết định:** Mỗi lần `/api/auth/refresh`, token cũ bị đánh dấu `used_at` và sinh token mới cùng `family_id`. Nếu token có `used_at != null` bị gửi lại, hệ thống thu hồi toàn bộ `family_id` đó.
+- **Lý do và Bẫy kỹ thuật:** Mặc định `@Transactional` của Spring sẽ **rollback** khi ném `RuntimeException`. Nếu không khai báo `noRollbackFor = DomainException.class`, câu lệnh `revokeFamily(...)` sẽ bị rollback ngay khi ném `401 REFRESH_TOKEN_REUSED`, khiến kẻ tấn công vẫn dùng tiếp được token mới. Ngoài ra cần `PESSIMISTIC_WRITE` (`FOR UPDATE`) ở DB và deduplicate promise ở frontend (`httpClient.ts`) để tránh 2 request song song tự kích hoạt nhầm reuse detection.
 
 ### `UNIQUE (lower(email))` ở PostgreSQL
-* **Quyết định:** Chuẩn hóa email về chữ thường ở service và ép `UNIQUE (lower(email))` ở DB.
-* **Lý do:** Ngăn đăng ký trùng email khác hoa/thường (`Alice@x.com` vs `alice@x.com`) ở mọi đường vào.
+- **Quyết định:** Chuẩn hóa email về chữ thường ở service và ép `UNIQUE (lower(email))` ở DB.
+- **Lý do:** Ngăn đăng ký trùng email khác hoa/thường (`Alice@x.com` so với `alice@x.com`) ở mọi đường vào.
 
-## 3. Bảng quy tắc → Lỗi nó chặn
+## 3. Bảng quy tắc và lỗi được chặn
 
 | Quy tắc | Lỗi nó chặn |
 |---|---|

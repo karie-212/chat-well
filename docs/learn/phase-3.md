@@ -1,6 +1,6 @@
-# Phase 3 — Kênh chat (Composite FK, Partial Unique Index & ChannelAccessGuard)
+# Phase 3 - Kênh chat (Composite FK, Partial Unique Index & ChannelAccessGuard)
 
-## 1. Kiến trúc FK kép & Điểm kiểm tra quyền dùng chung
+## 1. Kiến trúc FK kép và Điểm kiểm tra quyền dùng chung
 
 ```mermaid
 flowchart TB
@@ -24,30 +24,30 @@ flowchart TB
 ## 2. Giải thích các quyết định kỹ thuật
 
 ### Khóa ngoại kép (Composite Foreign Key) trên `channel_members`
-* **Quyết định:** Lưu kèm `workspace_id` trong `channel_members` và đặt 2 khóa ngoại kép:
-  1. `(workspace_id, channel_id)` → `channels (workspace_id, id)`
-  2. `(workspace_id, user_id)` → `workspace_members (workspace_id, user_id)`
-* **Vì sao chọn cách này:** Nếu chỉ đặt FK đơn `channel_id → channels(id)` và `user_id → users(id)`, một bug ở code ứng dụng có thể vô tình thêm user thuộc Workspace B vào kênh của Workspace A mà DB không hay biết. Với FK kép, cả `channel` và `user` bắt buộc phải cùng `workspace_id` ngay tại tầng PostgreSQL.
+- **Quyết định:** Lưu kèm `workspace_id` trong `channel_members` và đặt 2 khóa ngoại kép:
+  1. `(workspace_id, channel_id)` trỏ tới `channels (workspace_id, id)`
+  2. `(workspace_id, user_id)` trỏ tới `workspace_members (workspace_id, user_id)`
+- **Vì sao chọn cách này:** Nếu chỉ đặt FK đơn `channel_id` tới `channels(id)` và `user_id` tới `users(id)`, một bug ở code ứng dụng có thể vô tình thêm user thuộc Workspace B vào kênh của Workspace A mà DB không hay biết. Với FK kép, cả `channel` và `user` bắt buộc phải cùng `workspace_id` ngay tại tầng PostgreSQL.
 
-### Partial Unique Index cho tên kênh & `dm_key`
-* **Quyết định:**
-  * `UNIQUE (workspace_id, lower(name)) WHERE kind <> 'DM'`
-  * `UNIQUE (workspace_id, dm_key) WHERE kind = 'DM'`
-  * `dm_key = min(userA, userB) + ":" + max(userA, userB)`
-* **Lý do:** Kênh `DM` có `name IS NULL`, còn `PUBLIC`/`PRIVATE` có `dm_key IS NULL`. Hai partial unique index + hai ràng buộc `CHECK ((kind = 'DM') = (name IS NULL))` và `CHECK ((kind = 'DM') = (dm_key IS NOT NULL))` đảm bảo mỗi loại kênh có cấu trúc hợp lệ tuyệt đối và mỗi cặp user trong cùng workspace chỉ tồn tại đúng 1 kênh DM duy nhất dù cả hai mở DM cùng lúc.
+### Partial Unique Index cho tên kênh và `dm_key`
+- **Quyết định:**
+  - `UNIQUE (workspace_id, lower(name)) WHERE kind <> 'DM'`
+  - `UNIQUE (workspace_id, dm_key) WHERE kind = 'DM'`
+  - `dm_key = min(userA, userB) + ":" + max(userA, userB)`
+- **Lý do:** Kênh `DM` có `name IS NULL`, còn `PUBLIC`/`PRIVATE` có `dm_key IS NULL`. Hai partial unique index và hai ràng buộc `CHECK ((kind = 'DM') = (name IS NULL))`, `CHECK ((kind = 'DM') = (dm_key IS NOT NULL))` đảm bảo mỗi loại kênh có cấu trúc hợp lệ tuyệt đối và mỗi cặp user trong cùng workspace chỉ tồn tại đúng 1 kênh DM duy nhất dù cả hai mở DM cùng lúc.
 
 ### Một chỗ kiểm tra quyền dùng chung (`ChannelAccessGuard`)
-* **Quyết định:** Gom logic kiểm tra quyền vào `ChannelAccessGuard` (`requireCanAccess` cho đọc/subscribe, `requireCanSend` chặn thêm kênh đã `archived_at`).
-* **Cách khác tệ ở đâu:** Nếu mỗi controller/service (Messaging REST, STOMP SUBSCRIBE, STOMP SEND, File, Search) tự viết lại query kiểm tra quyền, rất dễ quên một điều kiện (như quên kiểm tra workspace đã xóa mềm hoặc kênh đã archive), dẫn tới lỗ hổng phân quyền.
+- **Quyết định:** Gom logic kiểm tra quyền vào `ChannelAccessGuard` (`requireCanAccess` cho đọc/subscribe, `requireCanSend` chặn thêm kênh đã `archived_at`).
+- **Cách khác tệ ở đâu:** Nếu mỗi controller/service (Messaging REST, STOMP SUBSCRIBE, STOMP SEND, File, Search) tự viết lại query kiểm tra quyền, rất dễ quên một điều kiện (như quên kiểm tra workspace đã xóa mềm hoặc kênh đã archive), dẫn tới lỗ hổng phân quyền.
 
-## 3. Bảng quy tắc → Lỗi nó chặn
+## 3. Bảng quy tắc và lỗi được chặn
 
 | Quy tắc | Lỗi nó chặn |
 |---|---|
-| FK kép `(workspace_id, channel_id)` & `(workspace_id, user_id)` | Thêm user không thuộc workspace vào kênh của workspace khác |
+| FK kép `(workspace_id, channel_id)` và `(workspace_id, user_id)` | Thêm user không thuộc workspace vào kênh của workspace khác |
 | `UNIQUE (workspace_id, lower(name)) WHERE kind <> 'DM'` | Tạo 2 kênh trùng tên khác hoa/thường (`General` và `general`) trong cùng workspace |
 | `UNIQUE (workspace_id, dm_key) WHERE kind = 'DM'` + sắp `min:max` | A nhắn B và B nhắn A tạo ra 2 phòng DM tách biệt |
-| `CHECK ((kind = 'DM') = (name IS NULL))` & `(dm_key IS NOT NULL)` | Dữ liệu lai tạp (kênh PUBLIC có `dm_key` hoặc kênh DM có `name`) |
+| `CHECK ((kind = 'DM') = (name IS NULL))` và `(dm_key IS NOT NULL)` | Dữ liệu lai tạp (kênh PUBLIC có `dm_key` hoặc kênh DM có `name`) |
 | `ChannelAccessGuard.requireCanSend` kiểm tra `archived_at` | Gửi tin hoặc mời thành viên mới vào kênh đã bị lưu trữ |
 | Chặn `join` kênh `PRIVATE` và chặn `leave` kênh `DM` | Tự ý chui vào kênh riêng tư hoặc rời khỏi phòng DM làm gãy trải nghiệm 1-1 |
 
@@ -55,7 +55,7 @@ flowchart TB
 
 1. Tại sao bảng `channels` cần thêm `UNIQUE (workspace_id, id)` trong khi `id` đã là `PRIMARY KEY`?
 2. Hai FK kép trên `channel_members` ngăn chặn loại dữ liệu sai cụ thể nào?
-3. Tại sao `dm_key` phải sắp xếp 2 `user_id` theo thứ tự nhỏ–lớn thay vì lưu `senderId:targetId`?
+3. Tại sao `dm_key` phải sắp xếp 2 `user_id` theo thứ tự nhỏ-lớn thay vì lưu `senderId:targetId`?
 4. Điều gì xảy ra nếu Alice và Bob bấm "Nhắn tin" cho nhau vào đúng cùng một mili-giây? Code xử lý race condition đó ra sao?
 5. Tại sao `ChannelService.listVisibleChannels` gom tất cả `peerId` của các kênh `DM` để gọi `userRepository.findAllById(...)` một lần thay vì gọi `findById` trong vòng lặp?
 6. Sự khác nhau giữa `ChannelAccessGuard.requireCanAccess` và `ChannelAccessGuard.requireCanSend` là gì?

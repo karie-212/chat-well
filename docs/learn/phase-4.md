@@ -1,6 +1,6 @@
-# Phase 4 — Gửi tin nhắn qua REST (`seq` nguyên tử, Idempotency & Keyset Pagination)
+# Phase 4 - Gửi tin nhắn qua REST (`seq` nguyên tử, Idempotency & Keyset Pagination)
 
-## 1. Luồng gán `seq` nguyên tử & Chống gửi trùng (`client_msg_id`)
+## 1. Luồng gán `seq` nguyên tử và Chống gửi trùng (`client_msg_id`)
 
 ```mermaid
 sequenceDiagram
@@ -13,7 +13,7 @@ sequenceDiagram
     S->>DB: Fast path: kiểm tra (channel_id, sender_id, client_msg_id)
     alt Đã tồn tại (retry)
         DB-->>S: Trả về tin nhắn cũ (không đụng channels.last_seq)
-        S-->>C: 200 OK (đúng id & seq cũ)
+        S-->>C: 200 OK (đúng id và seq cũ)
     else Chưa tồn tại
         S->>DB: SELECT 1 FROM channels WHERE id = ? FOR UPDATE (khóa dòng kênh)
         S->>DB: Kiểm tra lại (channel_id, sender_id, client_msg_id) dưới khóa
@@ -28,31 +28,31 @@ sequenceDiagram
 ## 2. Giải thích các quyết định kỹ thuật
 
 ### Gán thứ tự bằng `seq` nguyên tử theo kênh thay vì `created_at`
-* **Quyết định:** Khóa dòng `channels` (`FOR UPDATE`), tăng `last_seq = last_seq + 1 RETURNING last_seq`, rồi chèn `messages` trong cùng 1 transaction.
-* **Cách khác tệ ở đâu:** Nếu sắp xếp bằng `created_at` (thời gian hệ thống):
-  1. Hai server backend có thể lệch đồng hồ vài mili-giây → tin nhắn hiển thị sai thứ tự giữa các người dùng.
+- **Quyết định:** Khóa dòng `channels` (`FOR UPDATE`), tăng `last_seq = last_seq + 1 RETURNING last_seq`, rồi chèn `messages` trong cùng 1 transaction.
+- **Cách khác tệ ở đâu:** Nếu sắp xếp bằng `created_at` (thời gian hệ thống):
+  1. Hai server backend có thể lệch đồng hồ vài mili-giây khiến tin nhắn hiển thị sai thứ tự giữa các người dùng.
   2. Hai tin nhắn đến cùng mili-giây không có thứ tự phân định.
   3. Client không thể biết mình có bị **hụt tin** sau khi rớt mạng hay không (với `seq`, hễ thấy `14` sau `10` là biết ngay thiếu `11, 12, 13`).
 
 ### Idempotency theo `(channel_id, sender_id, client_msg_id)` dưới khóa dòng
-* **Quyết định:** Kiểm tra `client_msg_id` ở fast path trước khi khóa, rồi kiểm tra lại lần 2 sau khi giữ `FOR UPDATE` trên dòng kênh, kết hợp ràng buộc `UNIQUE (channel_id, sender_id, client_msg_id)` ở PostgreSQL.
-* **Lý do:** Khi mạng chập chờn, client có thể retry gửi lại cùng một tin nhắn 2–3 lần. Việc kiểm tra lại dưới khóa đảm bảo không tăng oan `last_seq` (không gây hụt `seq`) và không gây lỗi `DataIntegrityViolationException` không cần thiết.
+- **Quyết định:** Kiểm tra `client_msg_id` ở fast path trước khi khóa, rồi kiểm tra lại lần 2 sau khi giữ `FOR UPDATE` trên dòng kênh, kết hợp ràng buộc `UNIQUE (channel_id, sender_id, client_msg_id)` ở PostgreSQL.
+- **Lý do:** Khi mạng chập chờn, client có thể retry gửi lại cùng một tin nhắn 2-3 lần. Việc kiểm tra lại dưới khóa đảm bảo không tăng oan `last_seq` (không gây hụt `seq`) và không gây lỗi `DataIntegrityViolationException` không cần thiết.
 
 ### Keyset Pagination (`beforeSeq` / `afterSeq`) thay vì `OFFSET`
-* **Quyết định:** Phân trang dựa vào `seq < :beforeSeq` (tải tin cũ) và `seq > :afterSeq` (đồng bộ tin mới), lấy `limit + 1` dòng để xác định chính xác `hasMore`.
-* **Cách khác tệ ở đâu:** `OFFSET 5000` buộc DB quét và bỏ qua 5000 dòng (chậm dần theo độ dài kênh) và bị **trùng hoặc nhảy tin** mỗi khi có tin nhắn mới xen vào trong lúc người dùng đang cuộn lên.
+- **Quyết định:** Phân trang dựa vào `seq < :beforeSeq` (tải tin cũ) và `seq > :afterSeq` (đồng bộ tin mới), lấy `limit + 1` dòng để xác định chính xác `hasMore`.
+- **Cách khác tệ ở đâu:** `OFFSET 5000` buộc DB quét và bỏ qua 5000 dòng (chậm dần theo độ dài kênh) và bị **trùng hoặc nhảy tin** mỗi khi có tin nhắn mới xen vào trong lúc người dùng đang cuộn lên.
 
-### Trigger PostgreSQL quản lý `search_vector` & xóa mềm
-* **Quyết định:** Tạo hàm `immutable_unaccent(text)` bọc `public.unaccent` và trigger `BEFORE INSERT OR UPDATE OF body, deleted_at` tự động cập nhật `search_vector`; khi đặt `deleted_at` thì xóa trắng `body = ''` và `search_vector = NULL` nhưng giữ nguyên `seq`.
-* **Lý do:** Đảm bảo tin nhắn đã xóa mềm không bao giờ xuất hiện lại trong kết quả tìm kiếm toàn văn (Phase 10) và không làm hụt dãy số `seq` của kênh.
+### Trigger PostgreSQL quản lý `search_vector` và xóa mềm
+- **Quyết định:** Tạo hàm `immutable_unaccent(text)` bọc `public.unaccent` và trigger `BEFORE INSERT OR UPDATE OF body, deleted_at` tự động cập nhật `search_vector`; khi đặt `deleted_at` thì xóa trắng `body = ''` và `search_vector = NULL` nhưng giữ nguyên `seq`.
+- **Lý do:** Đảm bảo tin nhắn đã xóa mềm không bao giờ xuất hiện lại trong kết quả tìm kiếm toàn văn (Phase 10) và không làm hụt dãy số `seq` của kênh.
 
-## 3. Bảng quy tắc → Lỗi nó chặn
+## 3. Bảng quy tắc và lỗi được chặn
 
 | Quy tắc | Lỗi nó chặn |
 |---|---|
 | `FOR UPDATE` + `UPDATE channels SET last_seq = last_seq + 1 RETURNING last_seq` | Trùng `seq` hoặc hụt `seq` khi 50 luồng gửi tin đồng thời vào 1 kênh |
 | `UNIQUE (channel_id, sender_id, client_msg_id)` + kiểm tra lại dưới khóa | Retry mạng tạo ra 2 tin nhắn giống hệt nhau hoặc làm nhảy cóc `last_seq` |
-| FK kép `(channel_id, parent_id)` → `messages (channel_id, id)` | Trả lời thread chéo sang một kênh khác |
+| FK kép `(channel_id, parent_id)` trỏ tới `messages (channel_id, id)` | Trả lời thread chéo sang một kênh khác |
 | Keyset pagination theo `seq` (`beforeSeq` / `afterSeq`) | Chậm ở trang sâu (`OFFSET`) và trùng/nhảy tin khi có tin mới đến lúc cuộn |
 | Trigger xóa `body = ''`, `search_vector = NULL` khi đặt `deleted_at` | Tin nhắn đã xóa vẫn còn nội dung hoặc bị tìm thấy qua full-text search |
 | `ChannelAccessGuard.requireCanSend` trước khi gửi/sửa | Người ngoài kênh gửi trộm tin hoặc gửi tin vào kênh đã lưu trữ |

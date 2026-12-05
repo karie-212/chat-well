@@ -1,31 +1,29 @@
 # Chat-Well
 
-Nền tảng **Chat nhóm Realtime & Cộng đồng Đăng bài đa Workspace**, được xây dựng theo kiến trúc **Modular Monolith** với trọng tâm vào độ tin cậy của dữ liệu (thứ tự tin nhắn theo `seq`, idempotency, chống race condition, đồng bộ không mất tin khi rớt mạng và tìm kiếm toàn văn tiếng Việt).
+Nền tảng **Chat nhóm Realtime và Cộng đồng Đăng bài đa Workspace**, được xây dựng theo kiến trúc **Modular Monolith** với trọng tâm vào độ tin cậy của dữ liệu (thứ tự tin nhắn theo `seq`, idempotency, chống race condition, đồng bộ không mất tin khi rớt mạng và tìm kiếm toàn văn tiếng Việt).
 
-## Đọc nhanh tài liệu dự án
+## Tính năng chính
 
-| Tài liệu | Nội dung |
-|---|---|
-| [docs/spec.md](docs/spec.md) | Đặc tả sản phẩm, ma trận phân quyền, danh mục REST API & STOMP WebSocket |
-| [docs/architecture.md](docs/architecture.md) | Kiến trúc hệ thống (Modular Monolith, PostgreSQL/Redis/MinIO, bảo mật, đa node) |
-| [docs/flows.md](docs/flows.md) | 7 luồng nghiệp vụ & kỹ thuật cốt lõi minh họa bằng sơ đồ Mermaid |
-| [docs/schema.md](docs/schema.md) | Nguồn sự thật cơ sở dữ liệu (27 bảng PostgreSQL 16) |
-| [docs/roadmap.md](docs/roadmap.md) | Lộ trình phát triển chi tiết 15 phase (Phase 0 → 14) |
+- **Danh tính và bảo mật phiên:** Đăng ký, đăng nhập Email/Mật khẩu, JWT Access Token ngắn hạn trong bộ nhớ client, Refresh Token lưu cookie `httpOnly` xoay vòng theo `family_id` và thu hồi cả family khi phát hiện dùng lại.
+- **Đa Workspace và phân quyền:** Quản lý nhiều workspace độc lập với vai trò `OWNER`, `ADMIN`, `MEMBER`; lời mời tham gia có giới hạn lượt dùng cập nhật nguyên tử chống race condition.
+- **Kênh chat và DM:** Kênh `PUBLIC`, `PRIVATE` và nhắn tin trực tiếp `DM` 1-1; phân nhóm theo danh mục (`category`), mô tả kênh (`topic`), chế độ chậm (`slowmode`), cài đặt mức thông báo và chuyển kênh nhanh (`Ctrl+K`).
+- **Nhắn tin realtime và đồng bộ:** WebSocket STOMP kết hợp Redis Pub/Sub fan-out đa instance, Optimistic UI theo `client_msg_id`, tự động phát hiện hụt `seq` và tải bù sau khi nối lại mạng, trạng thái đọc (`last_read_seq`), bộ đếm chưa đọc, chỉ báo đang nhập và trạng thái Online/Idle/DND/Custom Status trên Redis TTL.
+- **Thread và tương tác:** Trả lời theo thread cùng kênh, thả biểu cảm emoji idempotent cập nhật realtime, `@mention` lọc theo thành viên kênh, ghim tin nhắn, lưu bookmark cá nhân, hỗ trợ Markdown và xem trước liên kết.
 
 ## Công nghệ sử dụng
 
-* **Backend:** Java 21, Spring Boot 3.5 (Web, Security, OAuth2 Resource Server, WebSocket STOMP, JPA), Flyway
-* **Database & Infra:** PostgreSQL 16, Redis 7, MinIO (S3-compatible object storage)
-* **Frontend:** React 19, TypeScript, Vite, Tailwind CSS 4, TanStack Query, React Router
-* **Testing & CI:** JUnit 5, Testcontainers (PostgreSQL 16 + Redis 7 thật), Vitest, GitHub Actions, k6
+- **Backend:** Java 21, Spring Boot 3.5 (Web, Security, OAuth2 Resource Server, WebSocket STOMP, JPA), Flyway
+- **Database và Hạ tầng:** PostgreSQL 16, Redis 7, Object Storage tương thích S3 (MinIO)
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS 4, TanStack Query, React Router, Lucide Icons
+- **Kiểm thử và CI:** JUnit 5, Testcontainers (PostgreSQL 16 và Redis 7 thật), Vitest, GitHub Actions, k6
 
-## Các nguyên tắc kỹ thuật cốt lõi
+## Nguyên tắc kỹ thuật cốt lõi
 
-* **Schema là nguồn sự thật ([docs/schema.md](docs/schema.md)):** 27 bảng PostgreSQL 16 quản lý hoàn toàn bằng Flyway (`ddl-auto=validate`), không xóa cứng `users`, `workspaces`, `messages`, `posts`.
-* **Xác thực an toàn:** JWT Access Token ngắn hạn giữ trong bộ nhớ client; Refresh Token lưu cookie `httpOnly` (`SameSite=Lax`), chỉ lưu `SHA-256` hash trong DB, xoay vòng theo `family_id` và tự động thu hồi cả family khi phát hiện dùng lại; hỗ trợ Google/GitHub OAuth2.
-* **Chống Race Condition ở tầng DB:** Lời mời tăng `used_count` bằng `UPDATE ... WHERE used_count < max_uses`; tin nhắn gán `seq` tăng nguyên tử theo kênh thay vì dựa vào đồng hồ.
-* **Idempotency & Realtime an toàn:** Gửi tin idempotent theo `client_msg_id`; chỉ phát sự kiện STOMP/Redis Pub/Sub sau khi transaction commit; thông báo & Web Push đi qua Transactional Outbox (`FOR UPDATE SKIP LOCKED`).
-* **Chuẩn lỗi thống nhất:** Toàn bộ lỗi REST và Security trả về định dạng RFC 7807 `ProblemDetail` (`application/problem+json`), không lộ stacktrace hay thông tin nội bộ.
+- **Quản lý schema chặt chẽ:** Cơ sở dữ liệu PostgreSQL 16 được quản lý hoàn toàn bằng Flyway kết hợp `ddl-auto=validate`; áp dụng xóa mềm (`deleted_at`) cho người dùng, workspace và tin nhắn.
+- **Xác thực an toàn:** Access Token sống ngắn giữ trong RAM; Refresh Token lưu cookie `httpOnly` (`SameSite=Lax`, `Path=/api/auth`), chỉ lưu mã băm `SHA-256` trong DB và xoay vòng theo `family_id`.
+- **Chống Race Condition ở tầng DB:** Lời mời tăng `used_count` bằng `UPDATE ... WHERE used_count < max_uses`; tin nhắn gán `seq` tăng nguyên tử theo kênh thay vì dựa vào đồng hồ hệ thống; reaction, pin và bookmark dùng `INSERT ... ON CONFLICT DO NOTHING`.
+- **Idempotency và Realtime an toàn:** Gửi tin idempotent theo `client_msg_id`; chỉ phát sự kiện STOMP/Redis Pub/Sub sau khi transaction commit (`@TransactionalEventListener(AFTER_COMMIT)`).
+- **Chuẩn lỗi thống nhất:** Toàn bộ lỗi REST và Security trả về định dạng RFC 7807 `ProblemDetail` (`application/problem+json`), không lộ stacktrace hay thông tin nội bộ.
 
 ## Cấu trúc thư mục
 
@@ -34,26 +32,15 @@ chat-well/
 ├── backend/
 │   ├── src/main/java/vn/chatwell/
 │   │   ├── identity/       # Đăng ký, đăng nhập, JWT, xoay refresh token
-│   │   ├── workspace/      # Workspace, phân quyền OWNER/ADMIN/MEMBER, lời mời nguyên tử
-│   │   ├── channel/        # Kênh PUBLIC/PRIVATE/DM, kiểm tra quyền dùng chung
-│   │   ├── messaging/      # Gửi tin theo seq, STOMP realtime, thread, tìm kiếm
-│   │   ├── post/           # Bảng tin/Forum cộng đồng (bài viết, bình luận, like)
-│   │   ├── file/           # Presigned URL MinIO, xác minh SHA-256, avatar
-│   │   ├── notification/   # Transactional outbox, thông báo, Web Push
-│   │   ├── moderation/     # Webhook BOT, report, block, audit log append-only
-│   │   └── shared/         # DomainException, GlobalExceptionHandler (ProblemDetail)
-│   └── src/main/resources/db/migration/   # Flyway migrations (V1 .. V12)
+│   │   ├── workspace/      # Workspace, phân quyền OWNER/ADMIN/MEMBER, lời mời nguyên tử, presence
+│   │   ├── channel/        # Kênh PUBLIC/PRIVATE/DM, cài đặt kênh, ChannelAccessGuard
+│   │   ├── messaging/      # Gửi tin theo seq, STOMP realtime, thread, reaction, mention, pin, bookmark
+│   │   └── shared/         # DomainException, GlobalExceptionHandler (ProblemDetail), cấu hình WebSocket
+│   └── src/main/resources/db/migration/   # Flyway SQL migrations
 ├── frontend/
 │   └── src/
-│       ├── features/       # UI chia theo nghiệp vụ (auth, workspace, channel, chat, ...)
-│       └── shared/         # httpClient (auto-refresh), queryClient, ws client
-├── docs/
-│   ├── spec.md             # Đặc tả sản phẩm, phân quyền & danh mục API
-│   ├── architecture.md     # Kiến trúc hệ thống & quyết định kỹ thuật
-│   ├── flows.md            # Sơ đồ các luồng nghiệp vụ cốt lõi
-│   ├── schema.md           # Thiết kế 27 bảng PostgreSQL 16
-│   ├── roadmap.md          # Lộ trình phát triển 15 phase
-│   └── learn/              # Ghi chú kiến trúc & câu hỏi tự kiểm tra sau mỗi phase
+│       ├── features/       # Giao diện chia theo nghiệp vụ (auth, workspace, channel, chat, thread)
+│       └── shared/         # httpClient (auto-refresh), queryClient, STOMP client, UI primitives
 ├── k6/                     # Kịch bản đo tải
 └── docker-compose.yml      # PostgreSQL 16, Redis 7, MinIO
 ```
@@ -61,19 +48,19 @@ chat-well/
 ## Chạy dự án ở máy local
 
 ### Yêu cầu
-* Java 21+
-* Node.js 22+
-* Docker Desktop
+- Java 21+
+- Node.js 22+
+- Docker Desktop
 
 ### 1. Tạo file biến môi trường và bật hạ tầng
 ```bash
 cp .env.example .env
-docker compose up -d
+docker compose up -d postgres redis
 ```
 
 ### 2. Chạy Backend
 ```bash
-# Windows
+# Windows (PowerShell)
 cd backend
 .\mvnw.cmd spring-boot:run
 
@@ -88,12 +75,12 @@ cd frontend
 npm ci
 npm run dev
 ```
-Truy cập `http://localhost:5173` (Vite tự động proxy `/api` và `/ws` sang `http://localhost:8080`).
+Truy cập địa chỉ Vite hiển thị (mặc định `http://localhost:5173`). Vite tự động proxy `/api` và `/ws` sang backend (`http://localhost:8080`, có thể đổi bằng biến môi trường `VITE_API_TARGET`).
 
 ## Chạy kiểm thử
 
 ```bash
-# Backend (tự động khởi tạo PostgreSQL 16 + Redis 7 bằng Testcontainers)
+# Backend (tự động khởi tạo PostgreSQL 16 và Redis 7 bằng Testcontainers)
 cd backend
 .\mvnw.cmd verify   # hoặc ./mvnw verify
 
@@ -103,20 +90,3 @@ npm run lint
 npm run test
 npm run build
 ```
-
-## Tiến độ lộ trình ([docs/roadmap.md](docs/roadmap.md))
-
-| Phase | Nội dung | Trạng thái | Ghi chú học |
-|---|---|---|---|
-| 0 | Nền móng, `ProblemDetail`, Testcontainers, CI | Hoàn thành | [phase-0.md](docs/learn/phase-0.md) |
-| 1 | Danh tính (`V1`, JWT, xoay refresh token theo `family_id`) | Hoàn thành | [phase-1.md](docs/learn/phase-1.md) |
-| 2 | Workspace (`V2`, phân quyền, lời mời nguyên tử) | Hoàn thành | [phase-2.md](docs/learn/phase-2.md) |
-| 3 | Kênh chat (`V3`, `PUBLIC`/`PRIVATE`/`DM`, `ChannelAccessGuard`) | Hoàn thành | [phase-3.md](docs/learn/phase-3.md) |
-| 4 | Gửi tin qua REST (`V4`, `seq` nguyên tử, idempotent `client_msg_id`) | Hoàn thành | [phase-4.md](docs/learn/phase-4.md) |
-| 5 | Realtime STOMP + Redis Pub/Sub & Optimistic UI | Hoàn thành | [phase-5.md](docs/learn/phase-5.md) |
-| 6 | Đồng bộ sau nối lại, trạng thái đọc, Typing & Online Presence | Hoàn thành | [phase-6.md](docs/learn/phase-6.md) |
-| 7 | Thread, Reaction, Mention, Pin & Bookmark (`V6`) | Hoàn thành | [phase-7.md](docs/learn/phase-7.md) |
-| 8 | File & Avatar MinIO (`V7`, Presigned URL, xác minh SHA-256) | Tiếp theo | — |
-| 9–11 | Outbox & Web Push (`V8`), Search tiếng Việt & Hẹn giờ (`V9`), Moderation (`V10`) | Chưa làm | — |
-| 12–13 | Đăng nhập Google/GitHub OAuth2 (`V11`), Nền tảng Đăng bài Posts/Forum (`V12`) | Chưa làm | — |
-| 14 | Đo tải k6, Rate Limit Redis, Observability, chạy đa node sau Load Balancer | Chưa làm | — |
