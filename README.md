@@ -53,3 +53,49 @@ chat-well/
 ├── k6/                     # Kịch bản đo tải
 └── docker-compose.yml      # PostgreSQL 16, Redis 7, MinIO
 ```
+
+## Chạy dự án ở máy local
+
+### Yêu cầu
+- Java 21+
+- Node.js 22+
+- Docker Desktop
+
+### 1. Tạo file biến môi trường và bật hạ tầng
+```bash
+cp .env.example .env
+docker compose up -d postgres redis
+```
+
+### 2. Chạy Backend
+```bash
+# Windows (PowerShell)
+cd backend
+.\mvnw.cmd spring-boot:run
+
+# macOS / Linux
+cd backend
+./mvnw spring-boot:run
+```
+
+### 3. Chạy Frontend
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+Truy cập địa chỉ Vite hiển thị (mặc định `http://localhost:5173`). Vite tự động proxy `/api` và `/ws` sang backend (`http://localhost:8080`, có thể đổi bằng biến môi trường `VITE_API_TARGET`).
+
+## Chạy kiểm thử
+
+```bash
+# Backend (tự động khởi tạo PostgreSQL 16 và Redis 7 bằng Testcontainers)
+cd backend
+.\mvnw.cmd verify   # hoặc ./mvnw verify
+
+# Frontend
+cd frontend
+npm run lint
+npm run test
+npm run build
+```
