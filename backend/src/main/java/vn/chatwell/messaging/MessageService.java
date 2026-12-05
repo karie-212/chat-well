@@ -76,6 +76,13 @@ public class MessageService {
             throw new DomainException(HttpStatus.BAD_REQUEST, "EMPTY_MESSAGE", "Nội dung tin nhắn không được trống");
         }
 
+        // Fast path for duplicate retries before checking mutable parent state or taking row lock
+        Optional<Message> alreadySent = messageRepository.findByChannelIdAndSenderIdAndClientMsgId(
+                channelId, senderId, clientMsgId);
+        if (alreadySent.isPresent()) {
+            return new SendResult(messageEnricher.enrichOne(alreadySent.get(), senderId), false);
+        }
+
         if (request.parentId() != null) {
             Message parent = messageRepository.findByChannelIdAndId(channelId, request.parentId())
                     .orElseThrow(() -> new DomainException(
@@ -88,13 +95,6 @@ public class MessageService {
                 throw new DomainException(
                         HttpStatus.BAD_REQUEST, "NESTED_THREAD_NOT_ALLOWED", "Chỉ hỗ trợ trả lời vào tin nhắn gốc của thread");
             }
-        }
-
-        // Fast path for duplicate retries before taking row lock
-        Optional<Message> alreadySent = messageRepository.findByChannelIdAndSenderIdAndClientMsgId(
-                channelId, senderId, clientMsgId);
-        if (alreadySent.isPresent()) {
-            return new SendResult(messageEnricher.enrichOne(alreadySent.get(), senderId), false);
         }
 
         // Serialize senders in the same channel and re-check idempotency under lock

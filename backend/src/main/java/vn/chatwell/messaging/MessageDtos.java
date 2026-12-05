@@ -23,6 +23,7 @@ public final class MessageDtos {
 
             UUID parentId,
 
+            @Size(max = 100, message = "Tối đa 100 lượt nhắc mỗi tin nhắn")
             List<UUID> mentionedUserIds
     ) {
         public SendMessageRequest(String clientMsgId, String body, UUID parentId) {
@@ -35,6 +36,7 @@ public final class MessageDtos {
             @Size(min = 1, max = 4000, message = "Tin nhắn tối đa 4000 ký tự")
             String body,
 
+            @Size(max = 100, message = "Tối đa 100 lượt nhắc mỗi tin nhắn")
             List<UUID> mentionedUserIds
     ) {
         public EditMessageRequest(String body) {

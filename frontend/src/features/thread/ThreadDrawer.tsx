@@ -29,6 +29,7 @@ import {
   type ThreadResponse,
 } from "../chat/messageApi";
 import { MessageMarkdown } from "../chat/MessageMarkdown";
+import { getInitials } from "../workspace/workspaceUtils";
 
 interface ThreadDrawerProps {
   channel: ChannelSummary;
@@ -36,14 +37,6 @@ interface ThreadDrawerProps {
   currentUserId: string;
   canModerate: boolean;
   onClose: () => void;
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
-  return name.slice(0, 2).toUpperCase();
 }
 
 function formatTime(iso: string): string {
@@ -223,7 +216,42 @@ export function ThreadDrawer({
   const deleteMutation = useMutation({
     mutationFn: deleteMessage,
     onSuccess: (deleted) => {
-      syncMessageInCaches(deleted);
+      queryClient.setQueryData<ThreadResponse>(["thread", rootMessageId], (prev) => {
+        if (!prev) return prev;
+        if (prev.parent.id === deleted.id) {
+          return { ...prev, parent: deleted };
+        }
+        const nextReplies = prev.replies.map((r) => (r.id === deleted.id ? deleted : r));
+        const activeCount = nextReplies.filter((r) => !r.deletedAt).length;
+        const lastActive = [...nextReplies].reverse().find((r) => !r.deletedAt);
+        return {
+          parent: {
+            ...prev.parent,
+            replyCount: activeCount,
+            lastReplyAt: lastActive?.createdAt ?? null,
+          },
+          replies: nextReplies,
+        };
+      });
+      queryClient.setQueryData<MessagePage>(["messages", channel.id], (prev) => {
+        if (!prev) return prev;
+        const prevEntry = prev.items.find((m) => m.id === deleted.id);
+        const shouldDecrementParent =
+          Boolean(deleted.parentId) && Boolean(prevEntry) && !prevEntry?.deletedAt;
+        return {
+          ...prev,
+          items: prev.items.map((m) => {
+            if (m.id === deleted.id) return deleted;
+            if (shouldDecrementParent && m.id === deleted.parentId) {
+              return { ...m, replyCount: Math.max(0, (m.replyCount ?? 0) - 1) };
+            }
+            return m;
+          }),
+        };
+      });
+      queryClient.invalidateQueries({ queryKey: ["pins", channel.id] });
+      queryClient.invalidateQueries({ queryKey: ["bookmarks"] });
+      queryClient.invalidateQueries({ queryKey: ["mentions"] });
     },
     onError: (err) => toast.error(getApiErrorMessage(err, "Xóa tin nhắn thất bại")),
   });

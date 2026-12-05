@@ -123,12 +123,38 @@ class InteractionIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("NESTED_THREAD_NOT_ALLOWED"));
 
-        // Replying to soft-deleted root rejected (409)
+        // Replying to soft-deleted root rejected (409), while idempotent retry of an earlier reply still returns 200
         String deletableRoot = sendMessage(alice.token, channelA, "Temp root", null, null);
+        String earlierReplyClientId = UUID.randomUUID().toString();
+        MvcResult earlierReplyRes = mockMvc.perform(post("/api/channels/" + channelA + "/messages")
+                        .header("Authorization", "Bearer " + bob.token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "clientMsgId", earlierReplyClientId,
+                                "body", "Reply before delete",
+                                "parentId", deletableRoot
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String earlierReplyId = objectMapper.readTree(earlierReplyRes.getResponse().getContentAsString()).get("id").asText();
+
         mockMvc.perform(delete("/api/messages/" + deletableRoot)
                         .header("Authorization", "Bearer " + alice.token))
                 .andExpect(status().isOk());
 
+        // Idempotent retry of reply sent before parent deletion succeeds (200 OK) with same id
+        mockMvc.perform(post("/api/channels/" + channelA + "/messages")
+                        .header("Authorization", "Bearer " + bob.token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "clientMsgId", earlierReplyClientId,
+                                "body", "Reply before delete",
+                                "parentId", deletableRoot
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(earlierReplyId));
+
+        // New reply after parent deletion rejected (409)
         mockMvc.perform(post("/api/channels/" + channelA + "/messages")
                         .header("Authorization", "Bearer " + bob.token)
                         .contentType(MediaType.APPLICATION_JSON)

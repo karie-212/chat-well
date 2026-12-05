@@ -44,6 +44,7 @@ import {
 } from "../channel/channelApi";
 import { getPresenceDotClass, getPresenceLabel } from "../workspace/PresenceStatusMenu";
 import type { MemberSummary } from "../workspace/workspaceApi";
+import { getInitials } from "../workspace/workspaceUtils";
 import { clearChannelDraft, getChannelDraft, saveChannelDraft } from "./draftStorage";
 import { EmojiPickerPopover } from "./EmojiPickerPopover";
 import { LinkPreviewCard } from "./LinkPreviewCard";
@@ -94,14 +95,6 @@ interface AutocompleteOption {
   label: string;
   sublabel: string;
   insertText: string;
-}
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }
-  return name.slice(0, 2).toUpperCase();
 }
 
 function normalizeSearch(input: string): string {
@@ -363,12 +356,19 @@ export function ChatPane({
         setOptimisticList((prev) =>
           prev.filter((item) => item.clientMsgId !== event.message.clientMsgId),
         );
+        if ((event.message.mentionedUserIds ?? []).includes(currentUserId)) {
+          queryClient.invalidateQueries({ queryKey: ["mentions"] });
+        }
       }
-      if (event.kind === "PIN_UPDATED") {
+      if (event.kind === "PIN_UPDATED" || event.kind === "DELETED" || event.kind === "EDITED") {
         queryClient.invalidateQueries({ queryKey: ["pins", channel.id] });
       }
+      if (event.kind === "DELETED" || event.kind === "EDITED") {
+        queryClient.invalidateQueries({ queryKey: ["bookmarks"] });
+        queryClient.invalidateQueries({ queryKey: ["mentions"] });
+      }
     });
-  }, [channel.id, catchUpAfterSeq, queryClient]);
+  }, [channel.id, currentUserId, catchUpAfterSeq, queryClient]);
 
   useEffect(() => {
     if (connectEpoch > initialEpochRef.current && lastSeqRef.current > 0) {
@@ -492,7 +492,23 @@ export function ChatPane({
   const deleteMutation = useMutation({
     mutationFn: deleteMessage,
     onSuccess: (deleted) => {
-      upsertInCache([deleted]);
+      queryClient.setQueryData<MessagePage>(["messages", channel.id], (prev) => {
+        if (!prev) return prev;
+        const prevEntry = prev.items.find((m) => m.id === deleted.id);
+        const shouldDecrementParent =
+          Boolean(deleted.parentId) && Boolean(prevEntry) && !prevEntry?.deletedAt;
+        const nextItems = prev.items.map((m) => {
+          if (m.id === deleted.id) return deleted;
+          if (shouldDecrementParent && m.id === deleted.parentId) {
+            return { ...m, replyCount: Math.max(0, (m.replyCount ?? 0) - 1) };
+          }
+          return m;
+        });
+        return { ...prev, items: nextItems };
+      });
+      queryClient.invalidateQueries({ queryKey: ["pins", channel.id] });
+      queryClient.invalidateQueries({ queryKey: ["bookmarks"] });
+      queryClient.invalidateQueries({ queryKey: ["mentions"] });
       if (editingId === deleted.id) {
         setEditingId(null);
         setEditDraft("");
@@ -984,7 +1000,11 @@ export function ChatPane({
                 const showDateDivider = !prev || !isSameDay(prev.createdAt, msg.createdAt);
                 const showUnreadDivider = firstUnreadMsgId === msg.id;
                 const grouped =
-                  !showDateDivider && !showUnreadDivider && shouldGroupWithPrevious(prev, msg);
+                  !showDateDivider &&
+                  !showUnreadDivider &&
+                  !msg.pinned &&
+                  !msg.parentId &&
+                  shouldGroupWithPrevious(prev, msg);
                 const isOwn = msg.senderId === currentUserId;
                 const isDeleted = Boolean(msg.deletedAt);
                 const isEditing = editingId === msg.id;
