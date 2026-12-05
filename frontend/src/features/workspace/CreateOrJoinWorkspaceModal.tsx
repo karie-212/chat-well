@@ -1,10 +1,8 @@
 import {
-  Building2,
   KeyRound,
   Link2,
   Plus,
   RotateCcw,
-  Sparkles,
   UserPlus,
   X,
 } from "lucide-react";
@@ -13,7 +11,6 @@ import { getApiErrorMessage } from "../../shared/api/httpClient";
 import {
   extractCreateWorkspaceError,
   extractInviteToken,
-  getInitials,
   slugify,
   validateCreateWorkspace,
   type WorkspaceFieldError,
@@ -92,38 +89,27 @@ export function CreateWorkspaceForm({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      <div className="flex items-center gap-3 rounded-[10px] border border-[var(--color-border-default)] bg-[var(--color-neutral-50)] p-3">
-        <div
-          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border text-[15px] font-bold transition-colors ${
-            trimmedName
-              ? "border-[var(--color-action-primary)] bg-[var(--color-brand-soft)] text-[var(--color-brand-soft-fg)]"
-              : "border-[var(--color-border-default)] bg-[var(--color-bg-surface)] text-[var(--color-text-muted)]"
-          }`}
-        >
-          {trimmedName ? getInitials(trimmedName) : <Building2 size={18} />}
+      <div className="rounded-[10px] border border-[var(--color-border-default)] bg-[var(--color-neutral-50)] p-3">
+        <div className="flex items-center gap-2">
+          <span className="truncate text-[14px] font-semibold text-[var(--color-text-primary)]">
+            {trimmedName || "Tên workspace mới"}
+          </span>
+          <span className="cw-badge cw-badge-brand shrink-0 !px-2 !py-0 !text-[11px]">
+            OWNER
+          </span>
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-[14px] font-semibold text-[var(--color-text-primary)]">
-              {trimmedName || "Tên workspace mới"}
-            </span>
-            <span className="cw-badge cw-badge-brand shrink-0 !px-2 !py-0 !text-[11px]">
-              OWNER
-            </span>
-          </div>
-          <div className="mt-0.5 flex items-center gap-1 truncate font-mono text-[12px] text-[var(--color-text-muted)]">
-            <span>chat-well</span>
-            <span>/</span>
-            <span
-              className={
-                effectiveSlug
-                  ? "text-[var(--color-text-secondary)]"
-                  : "italic text-[var(--color-text-muted)]"
-              }
-            >
-              {effectiveSlug || "slug-workspace"}
-            </span>
-          </div>
+        <div className="mt-0.5 flex items-center gap-1 truncate font-mono text-[12px] text-[var(--color-text-muted)]">
+          <span>chat-well</span>
+          <span>/</span>
+          <span
+            className={
+              effectiveSlug
+                ? "text-[var(--color-text-secondary)]"
+                : "italic text-[var(--color-text-muted)]"
+            }
+          >
+            {effectiveSlug || "slug-workspace"}
+          </span>
         </div>
       </div>
 
@@ -420,23 +406,18 @@ export function CreateOrJoinWorkspaceModal({
         className="cw-card w-full max-w-[460px] overflow-hidden shadow-xl"
       >
         <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border-subtle)] px-5 py-4">
-          <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--color-brand-soft)] text-[var(--color-brand-soft-fg)]">
-              {activeTab === "create" ? <Sparkles size={17} /> : <UserPlus size={17} />}
-            </span>
-            <div>
-              <h2
-                id={titleId}
-                className="text-[15.5px] font-semibold leading-tight text-[var(--color-text-primary)]"
-              >
-                {activeTab === "create" ? "Tạo Workspace mới" : "Tham gia Workspace"}
-              </h2>
-              <p className="mt-0.5 text-[12px] text-[var(--color-text-muted)]">
-                {activeTab === "create"
-                  ? "Thiết lập không gian làm việc riêng cho đội nhóm của bạn"
-                  : "Nhập mã mời hoặc link để gia nhập không gian có sẵn"}
-              </p>
-            </div>
+          <div className="min-w-0">
+            <h2
+              id={titleId}
+              className="text-[15.5px] font-semibold leading-tight text-[var(--color-text-primary)]"
+            >
+              {activeTab === "create" ? "Tạo Workspace mới" : "Tham gia Workspace"}
+            </h2>
+            <p className="mt-0.5 text-[12px] text-[var(--color-text-muted)]">
+              {activeTab === "create"
+                ? "Thiết lập không gian làm việc riêng cho đội nhóm của bạn"
+                : "Nhập mã mời hoặc link để gia nhập không gian có sẵn"}
+            </p>
           </div>
           <button
             type="button"
